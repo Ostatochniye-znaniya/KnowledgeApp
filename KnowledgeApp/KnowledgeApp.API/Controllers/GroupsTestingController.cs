@@ -1,3 +1,4 @@
+using KnowledgeApp.API.Auth;
 using KnowledgeApp.Application.DTOs.GroupsTesting;
 using KnowledgeApp.Application.Services;
 using KnowledgeApp.Domain.Planning;
@@ -24,6 +25,29 @@ public sealed class GroupsTestingController(GroupsTestingService service, ILogge
     [HttpPatch("/updateGroupsTesting")]
     public Task<IResult> UpdateGroupsTesting([FromBody] UpdateGroupsTestingRequest? request, CancellationToken ct) =>
         Execute(async () => Results.Ok(await service.Update(request, ct)));
+
+    [HttpGet("/groupsTesting/history/template")]
+    public IResult HistoryTemplate() => Results.File(TestingHistoryWorkbook.CreateTemplate(),
+        TestingHistoryWorkbook.ContentType, "пример-истории-тестирований.xlsx");
+
+    [HttpPost("/groupsTesting/history")]
+    [RequestSizeLimit(TestingHistoryWorkbook.MaxFileBytes + 64 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = TestingHistoryWorkbook.MaxFileBytes)]
+    public Task<IResult> ImportHistory([FromForm] IFormFile? file,
+        [FromServices] TestingHistoryImportAccess access, CancellationToken ct) => Execute(async () =>
+    {
+        if (!await access.IsAllowed(HttpContext, ct))
+            return Results.Json(new { error = "Историю тестирований может загрузить ЛПР. Проверьте вход и роль." },
+                statusCode: StatusCodes.Status403Forbidden);
+        if (file is null || file.Length == 0 || file.Length > TestingHistoryWorkbook.MaxFileBytes
+            || !Path.GetExtension(file.FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest(new { error = "Выберите файл .xlsx размером до 5 МБ." });
+
+        using var input = new MemoryStream((int)file.Length);
+        await file.CopyToAsync(input, ct);
+        input.Position = 0;
+        return Results.Ok(await service.ImportHistory(input, ct));
+    });
 
     private async Task<IResult> Execute(Func<Task<IResult>> action)
     {

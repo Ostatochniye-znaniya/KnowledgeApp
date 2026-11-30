@@ -17,7 +17,8 @@ public sealed partial class GroupsTestingService
         {
             context.ChangeTracker.Clear();
             await using var tx = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
-            var state = await context.TestingPlanningStates.AsNoTracking().SingleAsync(s => s.Id == 1, ct);
+            var state = await context.TestingPlanningStates.AsNoTracking().SingleOrDefaultAsync(s => s.Id == 1, ct);
+            if (state is null) return new HodGroupsResponse(department.Id, department.Name, null, []);
             var snapshot = await Load(ct);
             var result = state.InitializedAt is null || state.CurrentSemesterId != snapshot.Current.Id
                 ? new HodGroupsResponse(department.Id, department.Name, null, [])

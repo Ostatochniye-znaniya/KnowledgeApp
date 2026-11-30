@@ -24,7 +24,8 @@ public sealed partial class GroupsTestingService(
         {
             context.ChangeTracker.Clear();
             await using var tx = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
-            var state = await context.TestingPlanningStates.AsNoTracking().SingleAsync(s => s.Id == 1, ct);
+            var state = await context.TestingPlanningStates.AsNoTracking().SingleOrDefaultAsync(s => s.Id == 1, ct);
+            if (state is null) return null;
             var snapshot = await Load(ct);
             if (state.CurrentSemesterId != snapshot.Current.Id || state.InitializedAt is null) return null;
             var response = ToResponse(snapshot, state.Version, Evaluate(snapshot), facultyId, direction?.Trim());
@@ -56,10 +57,7 @@ public sealed partial class GroupsTestingService(
             context.ChangeTracker.Clear();
             await using var tx = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
             // Общая строка сериализует POST/PATCH, в том числе первый подбор и пустой план.
-            var locked = await context.TestingPlanningStates
-                .FromSqlRaw("SELECT * FROM testing_planning_state WHERE id = 1 FOR UPDATE")
-                .ToListAsync(ct);
-            var state = locked.Single();
+            var state = await context.LockTestingPlan(ct);
             var snapshot = await Load(ct);
             if (request is not null)
             {

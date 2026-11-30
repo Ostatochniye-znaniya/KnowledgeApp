@@ -49,13 +49,36 @@ internal static class HodParticipationChecks
                 var archivedGroups = archive.StudyGroups.OrderBy(g => g.Id).ToArray();
                 var current = await db.Semesters.SingleAsync(s => s.SemesterYear == 2026 && s.SemesterPart == 2);
                 var past = await db.Semesters.SingleAsync(s => s.SemesterYear == 2026 && s.SemesterPart == 1);
-                db.Testings.Add(new Testing { GroupId = groups[0].Id, SemesterId = past.Id, Status = "Completed" });
+                groups[0].GroupNumber = "241-361"; // Группа из скачиваемого примера.
                 await db.SaveChangesAsync();
                 var actor = new Actor(user.Id, department.Id);
                 var clock = new FixedClock();
                 var settings = Options.Create(new GroupsTestingOptions());
                 var planning = new GroupsTestingService(db, settings, clock, actor);
-                Check((await planning.GetForHod(default)).Plan is null, "HOD не запускает автоподбор вместо ЛПР");
+                await db.TestingPlanningStates.ExecuteDeleteAsync();
+                Check(await planning.Get(null, null, default) is null
+                    && (await planning.GetForHod(default)).Plan is null
+                    && !await db.TestingPlanningStates.AnyAsync(), "Чтение пустой БД не создаёт план");
+                await using var parallelDb = new KnowledgeTestDbContext();
+                var parallelPlanning = new GroupsTestingService(parallelDb, settings, clock, actor);
+                var firstPlans = await Task.WhenAll(planning.AutoFill(default), parallelPlanning.AutoFill(default));
+                Check(firstPlans.All(p => p.CurrentSemesterId == current.Id && p.Version == 1)
+                    && await db.TestingPlanningStates.CountAsync() == 1 && !await db.Testings.AnyAsync(),
+                    "Два первых автоподбора восстанавливают одну строку и работают без истории");
+                byte[] template = TestingHistoryWorkbook.CreateTemplate();
+                using var firstImport = new MemoryStream(template);
+                using var repeatImport = new MemoryStream(template);
+                Check(await planning.ImportHistory(firstImport, default) == new TestingHistoryImportResult(1, 0)
+                    && await planning.ImportHistory(repeatImport, default) == new TestingHistoryImportResult(0, 1),
+                    "Скачиваемый XLSX импортируется и не создаёт дубликатов");
+                var imported = await db.Testings.Include(t => t.Group).SingleAsync();
+                Check(imported.GroupId == groups[0].Id && imported.Status == "Completed"
+                    && await db.Semesters.AnyAsync(s => s.Id == imported.SemesterId && s.SemesterYear == 2025 && s.SemesterPart == 1),
+                    "Импорт связывает завершённое тестирование с найденной группой и семестром");
+                await using var invalidWorkbook = new MemoryStream([1, 2, 3, 4]);
+                await Reject<ArgumentException>(() => planning.ImportHistory(invalidWorkbook, default));
+                db.Testings.Add(new Testing { GroupId = groups[0].Id, SemesterId = past.Id, Status = "Completed" });
+                await db.SaveChangesAsync();
                 var plan = await planning.AutoFill(default);
                 var studentPeriod = new StudentListFormationPeriodDto(new(2026, 11, 16), new(2026, 11, 30));
                 plan = await planning.Update(new UpdateGroupsTestingRequest { CurrentSemesterId = current.Id, Version = plan.Version,
