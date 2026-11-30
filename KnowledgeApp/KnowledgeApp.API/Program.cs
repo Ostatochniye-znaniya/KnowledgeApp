@@ -163,6 +163,7 @@ services.AddScoped<AuditLogService>();
 services.AddScoped<TechLogService>();
 services.AddScoped<SystemSettingsService>();
 services.AddHttpContextAccessor();
+services.AddDataProtection();
 services.AddSingleton<DatabaseLoggerProvider>();
 services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<DatabaseLoggerProvider>());
 services.AddHostedService<SystemLogWriter>();

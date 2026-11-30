@@ -3,6 +3,8 @@ using KnowledgeApp.API.Controllers;
 using KnowledgeApp.Application.DTOs.MockAuth;
 using KnowledgeApp.Application.Services.MockAuth;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -116,6 +118,7 @@ public class MockAuthTests
         var controller = CreateAuthController(service);
 
         var httpContext = new DefaultHttpContext();
+        httpContext.RequestServices = new ServiceCollection().AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider()).BuildServiceProvider();
         httpContext.Request.Headers["X-Mock-Role"] = "teacher";
         controller.ControllerContext = new ControllerContext
         {
@@ -143,6 +146,7 @@ public class MockAuthTests
         var controller = CreateAuthController(service);
 
         var httpContext = new DefaultHttpContext();
+        httpContext.RequestServices = new ServiceCollection().AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider()).BuildServiceProvider();
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
 
         var result = controller.SwitchRole("student") as OkObjectResult;
