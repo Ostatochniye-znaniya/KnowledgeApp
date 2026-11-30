@@ -163,6 +163,7 @@ public class AuthController : ControllerBase
                 status_id = mockUser.StatusId,
                 status = mockUser.Status,
                 faculty_id = mockUser.FacultyId,
+                department_id = mockUser.DepartmentId,
                 faculty = mockUser.Faculty,
                 department_code = mockUser.DepartmentCode,
                 study_group = mockUser.StudyGroup,
@@ -312,6 +313,7 @@ public class AuthController : ControllerBase
             status_id = dbUser.StatusId,
             status = dbUser.Status?.StatusName,
             faculty_id = dbUser.FacultyId,
+            department_id = dbUser.DepartmentId,
             faculty = dbUser.Faculty?.FacultyName,
             roles = roles,
             access_token = access,
@@ -529,6 +531,7 @@ public class AuthController : ControllerBase
             status_id = user.StatusId,
             status = user.Status,
             faculty_id = user.FacultyId,
+            department_id = user.DepartmentId,
             faculty = user.Faculty
         };
 

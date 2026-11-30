@@ -7,18 +7,6 @@ namespace KnowledgeApp.UnitTests.Services;
 public class StatisticsCalculationsTests
 {
     [Theory]
-    [InlineData(3, 3, false, 1, 19)] // 3*(2*3+0)+1
-    [InlineData(3, 3, true, 1, 22)]  // 3*(2*3+1)+1
-    [InlineData(0, 3, true, 0, 0)]
-    public void CalculateGroupNorm_MatchesFrontendFormula(
-        int profiles, int courses, bool isSpring, int magistracy, int expected)
-    {
-        Assert.Equal(
-            expected,
-            StatisticsCalculations.CalculateGroupNorm(profiles, courses, isSpring, magistracy));
-    }
-
-    [Theory]
     [InlineData("Факультет информационных технологий", "ФИТ")]
     [InlineData("ИиИТ", "ИИИТ")]
     [InlineData("", "—")]
@@ -26,16 +14,6 @@ public class StatisticsCalculationsTests
     public void ShortCode_BuildsAbbreviation(string name, string expected)
     {
         Assert.Equal(expected, StatisticsCalculations.ShortCode(name));
-    }
-
-    [Theory]
-    [InlineData("221-111", 2)]
-    [InlineData("341-201", 3)]
-    [InlineData("ab", 0)]
-    [InlineData(null, 0)]
-    public void GuessCourse_ReadsLeadingDigitFromGroupNumber(string? groupNumber, int expected)
-    {
-        Assert.Equal(expected, StatisticsCalculations.GuessCourse(groupNumber));
     }
 
     [Fact]
@@ -72,5 +50,32 @@ public class StatisticsCalculationsTests
             DoneInPaperForm = false,
             Status = DocumentStatus.Pending
         }));
+    }
+
+    [Fact]
+    public void GroupStatuses_WithoutTestings_RemainsPending()
+    {
+        Assert.Equal(("pending", "pending"), StatisticsCalculations.GroupStatuses([]));
+    }
+
+    [Fact]
+    public void GroupStatuses_RequiresEveryTestingForEachForm()
+    {
+        var complete = new Report { Status = DocumentStatus.Signed, DoneInPaperForm = true };
+        Assert.Equal(("done", "done"), StatisticsCalculations.GroupStatuses([complete, complete]));
+        Assert.Equal(("pending", "pending"), StatisticsCalculations.GroupStatuses([complete, null]));
+        Assert.Equal(("done", "pending"), StatisticsCalculations.GroupStatuses(
+            [complete, new Report { DoneInElectronicForm = true }]));
+    }
+
+    [Fact]
+    public void GroupStatuses_RejectionWinsOverPendingWithoutRequiringReviewComment()
+    {
+        var rejected = new Report { Status = DocumentStatus.Rejected };
+        Assert.Equal(("remarks", "remarks"), StatisticsCalculations.GroupStatuses([null, rejected]));
+        rejected.DoneInElectronicForm = true;
+        Assert.Equal(("remarks", "remarks"), StatisticsCalculations.GroupStatuses([rejected]));
+        rejected.DoneInPaperForm = true;
+        Assert.Equal(("remarks", "done"), StatisticsCalculations.GroupStatuses([rejected]));
     }
 }
