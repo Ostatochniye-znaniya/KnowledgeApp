@@ -7,6 +7,8 @@ using KnowledgeApp.Application.Services;
 using KnowledgeApp.Application.Services.MockAuth;
 using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Entities;
+using KnowledgeApp.API.Auth;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -62,15 +64,17 @@ public class AuthController : ControllerBase
             return BadRequest(new { detail = "Missing tokens" });
         }
 
-        var (decodedId, _) = DecodeJwt(request.Access);
         var userProfile = await FetchAdminUserProfile(request.Access);
-        var userId = decodedId ?? userProfile?.Id ?? "unknown";
+        if (userProfile == null || string.IsNullOrWhiteSpace(userProfile.Id) || string.IsNullOrWhiteSpace(userProfile.Email))
+            return Unauthorized(new { detail = "Не удалось подтвердить профиль пользователя." });
+        var userId = userProfile.Id;
 
         // Синхронизация профиля сотрудника/пользователя в базе данных
         if (userProfile != null && !string.IsNullOrWhiteSpace(userProfile.Email))
         {
             var fullName = $"{userProfile.Surname} {userProfile.Name} {userProfile.Patronymic}".Trim();
 
+            var (facultyId, departmentId) = await ResolveOrganization(userProfile);
             var existingUser = await _context.Users
                 .FirstOrDefaultAsync(u => u.Email == userProfile.Email || (!string.IsNullOrEmpty(u.ExternalId) && u.ExternalId == userId));
 
@@ -83,12 +87,14 @@ public class AuthController : ControllerBase
                     Email = userProfile.Email,
                     Password = string.Empty,
                     StatusId = null,
-                    FacultyId = null,
+                    FacultyId = facultyId,
+                    DepartmentId = departmentId,
                     LastLoginAt = DateTime.UtcNow
                 };
 
                 await _context.Users.AddAsync(newUser);
                 await _context.SaveChangesAsync();
+                WriteCurrentUserCookie(newUser.Id, newUser.FacultyId, newUser.DepartmentId);
                 _logger.LogInformation("Created new user {Email} with ExternalId {ExternalId} in database", userProfile.Email, newUser.ExternalId);
             }
             else
@@ -97,6 +103,12 @@ public class AuthController : ControllerBase
                     return BlockedResult();
 
                 existingUser.LastLoginAt = DateTime.UtcNow;
+                if (facultyId.HasValue && existingUser.FacultyId != facultyId)
+                {
+                    existingUser.FacultyId = facultyId;
+                    existingUser.DepartmentId = null;
+                }
+                if (departmentId.HasValue) existingUser.DepartmentId = departmentId;
                 bool modified = true;
                 if (!string.IsNullOrWhiteSpace(fullName) && existingUser.Name != fullName)
                 {
@@ -114,6 +126,7 @@ public class AuthController : ControllerBase
                 {
                     _context.Users.Update(existingUser);
                     await _context.SaveChangesAsync();
+                    WriteCurrentUserCookie(existingUser.Id, existingUser.FacultyId, existingUser.DepartmentId);
                     _logger.LogInformation("Updated profile for user {Email} (ExternalId: {ExternalId})", existingUser.Email, existingUser.ExternalId);
                 }
             }
@@ -165,6 +178,7 @@ public class AuthController : ControllerBase
                 faculty_id = mockUser.FacultyId,
                 department_id = mockUser.DepartmentId,
                 faculty = mockUser.Faculty,
+                department_id = mockUser.DepartmentId,
                 department_code = mockUser.DepartmentCode,
                 study_group = mockUser.StudyGroup,
                 access_token = $"mock-access-token-{mockUser.RoleSlug}",
@@ -315,6 +329,7 @@ public class AuthController : ControllerBase
             faculty_id = dbUser.FacultyId,
             department_id = dbUser.DepartmentId,
             faculty = dbUser.Faculty?.FacultyName,
+            department_id = dbUser.DepartmentId,
             roles = roles,
             access_token = access,
             refresh_token = GetRefreshTokenFromRequest()
@@ -380,6 +395,7 @@ public class AuthController : ControllerBase
         ClearCookie("device_id");
         ClearCookie("is_authenticated");
         ClearCookie("user_data");
+        ClearCookie(TestCurrentUserProvider.CookieName);
         ClearCookie("mock_role");
 
         foreach (var cookieKey in Request.Cookies.Keys)
@@ -514,6 +530,7 @@ public class AuthController : ControllerBase
 
     private void SetAuthCookies(MockUserProfile user)
     {
+        WriteCurrentUserCookie(user.Id, user.FacultyId, user.DepartmentId);
         var cookieData = new
         {
             id = user.Id.ToString(),
@@ -531,8 +548,8 @@ public class AuthController : ControllerBase
             status_id = user.StatusId,
             status = user.Status,
             faculty_id = user.FacultyId,
-            department_id = user.DepartmentId,
-            faculty = user.Faculty
+            faculty = user.Faculty,
+            department_id = user.DepartmentId
         };
 
         var json = JsonSerializer.Serialize(cookieData);
@@ -548,6 +565,11 @@ public class AuthController : ControllerBase
         Response.Cookies.Append("is_authenticated", "true", cookieOptions);
         Response.Cookies.Append("mock_role", user.RoleSlug, cookieOptions);
     }
+
+    private void WriteCurrentUserCookie(int? id, int? facultyId, int? departmentId) =>
+        TestCurrentUserProvider.WriteCookie(HttpContext,
+            HttpContext.RequestServices.GetRequiredService<IDataProtectionProvider>(),
+            new TestCurrentUserProvider.UserData(id, facultyId, departmentId));
 
     private string? GetTokenFromRequest()
     {
@@ -619,6 +641,31 @@ public class AuthController : ControllerBase
 
     private ObjectResult BlockedResult() =>
         StatusCode(StatusCodes.Status403Forbidden, new { detail = "Учётная запись заблокирована. Обратитесь в техподдержку." });
+
+    private async Task<(int? FacultyId, int? DepartmentId)> ResolveOrganization(UserProfileDto profile)
+    {
+        int? facultyId = null;
+        if (!string.IsNullOrWhiteSpace(profile.Faculty))
+        {
+            var name = profile.Faculty.Trim().ToUpperInvariant();
+            var matches = await _context.Faculties.AsNoTracking()
+                .Where(f => f.FacultyName.Trim().ToUpper() == name)
+                .Select(f => f.Id).Take(2).ToListAsync();
+            if (matches.Count == 1) facultyId = matches[0];
+        }
+
+        int? departmentId = null;
+        if (!string.IsNullOrWhiteSpace(profile.Department) &&
+            (string.IsNullOrWhiteSpace(profile.Faculty) || facultyId.HasValue))
+        {
+            var name = profile.Department.Trim().ToUpperInvariant();
+            var matches = await _context.Departments.AsNoTracking()
+                .Where(d => d.Name.Trim().ToUpper() == name && (!facultyId.HasValue || d.FacultyId == facultyId))
+                .Select(d => d.Id).Take(2).ToListAsync();
+            if (matches.Count == 1) departmentId = matches[0];
+        }
+        return (facultyId, departmentId);
+    }
 
     private async Task<UserProfileDto?> FetchAdminUserProfile(string accessToken)
     {
@@ -757,6 +804,12 @@ public class UserProfileDto
 
     [JsonPropertyName("email")]
     public string? Email { get; set; }
+
+    [JsonPropertyName("faculty")]
+    public string? Faculty { get; set; }
+
+    [JsonPropertyName("department")]
+    public string? Department { get; set; }
 }
 
 public class AuthRefreshRequest
