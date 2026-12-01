@@ -22,6 +22,7 @@ public class ReportFileController : DocumentControllerBase
     [Produces("application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public Task<IResult> GenerateGroupReport(
         [FromQuery, Range(1, int.MaxValue)] int groupId,
         [FromQuery, Range(1, int.MaxValue)] int semesterId,
@@ -55,6 +56,7 @@ public class ReportFileController : DocumentControllerBase
     [Produces("application/pdf")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public Task<IResult> GenerateGroupReportPdf(
         [FromQuery, Range(1, int.MaxValue)] int groupId,
         [FromQuery, Range(1, int.MaxValue)] int semesterId,

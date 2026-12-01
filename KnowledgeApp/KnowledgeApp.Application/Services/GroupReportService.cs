@@ -15,19 +15,22 @@ public class GroupReportService
     private readonly IPdfGeneratorService _pdfGenerator;
     private readonly IDocxGeneratorService _docxGenerator;
     private readonly IFileStorage _storage;
+    private readonly IStudentDirectoryClient _studentDirectory;
 
     public GroupReportService(
         KnowledgeTestDbContext context,
         ICurrentUserProvider currentUser,
         IPdfGeneratorService pdfGenerator,
         IDocxGeneratorService docxGenerator,
-        IFileStorage storage)
+        IFileStorage storage,
+        IStudentDirectoryClient studentDirectory)
     {
         _context = context;
         _currentUser = currentUser;
         _pdfGenerator = pdfGenerator;
         _docxGenerator = docxGenerator;
         _storage = storage;
+        _studentDirectory = studentDirectory;
     }
 
     public async Task<byte[]> GeneratePdfPreview(
@@ -77,6 +80,13 @@ public class GroupReportService
     public async Task<IReadOnlyList<GroupReportDto>> GetReportsAsync(
         int groupId,
         int semesterId,
+        CancellationToken cancellationToken) =>
+        await GetReportsAsync(groupId, semesterId, includeStudentNames: true, cancellationToken);
+
+    private async Task<IReadOnlyList<GroupReportDto>> GetReportsAsync(
+        int groupId,
+        int semesterId,
+        bool includeStudentNames,
         CancellationToken cancellationToken)
     {
         var group = await _context.StudyGroups
@@ -105,13 +115,6 @@ public class GroupReportService
         if (semester == null)
             throw new DocumentNotFoundException("Семестр не найден");
 
-        var studentNames = await _context.Students
-            .AsNoTracking()
-            .Where(s => s.GroupId == groupId && s.User.Name != null && s.User.Name.Trim() != "")
-            .OrderBy(s => s.User.Name)
-            .Select(s => s.User.Name!.Trim())
-            .ToListAsync(cancellationToken);
-
         var disciplines = await _context.Testings
             .AsNoTracking()
             .Where(t => t.GroupId == groupId && t.SemesterId == semesterId && t.DisciplineId != null)
@@ -130,7 +133,7 @@ public class GroupReportService
                 StudyProgramName = group.StudyProgramName,
                 DisciplineName = discipline.DisciplineName,
                 GroupName = group.GroupNumber,
-                StudentNames = studentNames,
+                StudentNames = Array.Empty<string>(),
                 DepartmentName = group.DepartmentName,
                 FacultyName = group.FacultyName
             })
@@ -139,7 +142,22 @@ public class GroupReportService
         if (reports.Count == 0)
             throw new DocumentNotFoundException("Для группы нет дисциплин в выбранном семестре");
 
-        return reports;
+        if (!includeStudentNames)
+            return reports;
+
+        var studentNames = await _studentDirectory.GetStudentNamesAsync(group.GroupNumber, cancellationToken);
+        return reports.Select(report => new GroupReportDto
+        {
+            DisciplineId = report.DisciplineId,
+            AcademicYear = report.AcademicYear,
+            StudyProgramCode = report.StudyProgramCode,
+            StudyProgramName = report.StudyProgramName,
+            DisciplineName = report.DisciplineName,
+            GroupName = report.GroupName,
+            StudentNames = studentNames,
+            DepartmentName = report.DepartmentName,
+            FacultyName = report.FacultyName
+        }).ToList();
     }
 
     public async Task<DocumentFileDto> OpenStoredReport(
@@ -148,7 +166,7 @@ public class GroupReportService
         int disciplineId,
         CancellationToken cancellationToken)
     {
-        await GetReportAsync(groupId, semesterId, disciplineId, cancellationToken);
+        await GetReportAsync(groupId, semesterId, disciplineId, cancellationToken, includeStudentNames: false);
         var storageKey = GetStorageKey(groupId, semesterId, disciplineId, "docx");
         var stream = await _storage.OpenReadAsync(storageKey, cancellationToken)
             ?? throw new DocumentNotFoundException("Сформированный DOCX ещё не сохранён");
@@ -168,9 +186,10 @@ public class GroupReportService
         int groupId,
         int semesterId,
         int disciplineId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeStudentNames = true)
     {
-        var reports = await GetReportsAsync(groupId, semesterId, cancellationToken);
+        var reports = await GetReportsAsync(groupId, semesterId, includeStudentNames, cancellationToken);
         return reports.SingleOrDefault(report => report.DisciplineId == disciplineId)
             ?? throw new DocumentNotFoundException("Дисциплина не найдена в выбранной группе и семестре");
     }

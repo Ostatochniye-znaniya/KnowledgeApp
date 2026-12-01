@@ -72,6 +72,11 @@ services:
       TEST_FACULTY_ID: "${TEST_FACULTY_ID:-1}"
       TEST_DEPARTMENT_ID: "${TEST_DEPARTMENT_ID:-4}"
       TEST_USER_ID: "${TEST_USER_ID:-}"
+      AdminStudentDirectory__BaseUrl: "${ADMIN_STUDENT_DIRECTORY_BASE_URL:-https://dev.admin.pd.dezzzmond.online}"
+      AdminStudentDirectory__ProxyPath: "${ADMIN_STUDENT_DIRECTORY_PROXY_PATH:-/api/proxy}"
+      AdminStudentDirectory__TargetUrl: "${ADMIN_STUDENT_DIRECTORY_TARGET_URL:-https://old-e.mospolytech.ru/lk_api.php}"
+      AdminStudentDirectory__UserId: "${ADMIN_STUDENT_DIRECTORY_USER_ID:-}"
+      AdminStudentDirectory__AdminToken: "${ADMIN_STUDENT_DIRECTORY_ADMIN_TOKEN:-}"
     restart: always
     networks:
       - app-network
