@@ -39,6 +39,12 @@ public abstract class DocumentControllerBase : BaseController
                 .LogError(e, "Не удалось сформировать документ {Path}", HttpContext.Request.Path);
             return Results.Json(new { error = e.Message }, statusCode: StatusCodes.Status500InternalServerError);
         }
+        catch (StudentDirectoryException e)
+        {
+            HttpContext.RequestServices.GetRequiredService<ILogger<DocumentControllerBase>>()
+                .LogWarning(e, "Не удалось получить список студентов для документа {Path}", HttpContext.Request.Path);
+            return Results.Json(new { error = e.Message }, statusCode: StatusCodes.Status502BadGateway);
+        }
         catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
         {
             throw;

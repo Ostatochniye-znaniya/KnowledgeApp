@@ -104,6 +104,10 @@ services.AddControllers()
     });
 
 services.AddHttpClient(); // Для авторизации надо
+services.Configure<AdminStudentDirectoryOptions>(
+    builder.Configuration.GetSection("AdminStudentDirectory"));
+services.AddHttpClient<IStudentDirectoryClient, AdminStudentDirectoryClient>(client =>
+    client.Timeout = Timeout.InfiniteTimeSpan);
 services.AddEndpointsApiExplorer();
 services.AddSwaggerGen(c =>
 {

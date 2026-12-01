@@ -142,6 +142,7 @@ public sealed class TeacherWorkflowController : DocumentControllerBase
     [Produces("application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public Task<IResult> GenerateReport(
         [FromQuery, Range(1, int.MaxValue)] int groupId,
         [FromQuery, Range(1, int.MaxValue)] int semesterId,
