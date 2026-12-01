@@ -1,11 +1,12 @@
 using KnowledgeApp.Application.DTOs.Statistics;
-using KnowledgeApp.Application.Exceptions;
 using KnowledgeApp.Application.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace KnowledgeApp.API.Controllers;
 
-public sealed class StatisticsController : BaseController
+[Authorize]
+public sealed class StatisticsController : DocumentControllerBase
 {
     private readonly StatisticsService _statisticsService;
 
@@ -16,66 +17,23 @@ public sealed class StatisticsController : BaseController
 
     [HttpGet]
     [ProducesResponseType(typeof(StatisticsFilterOptionsDto), StatusCodes.Status200OK)]
-    public async Task<IResult> GetFilters(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return Results.Json(await _statisticsService.GetFilters(cancellationToken));
-        }
-        catch (Exception e)
-        {
-            return Results.Problem(e.Message);
-        }
-    }
+    public Task<IResult> GetFilters(CancellationToken cancellationToken) => Execute(async () =>
+        Results.Json(await _statisticsService.GetFilters(cancellationToken)));
 
     [HttpGet]
     [ProducesResponseType(typeof(StatisticsSummaryDto), StatusCodes.Status200OK)]
-    public async Task<IResult> GetSummary(
+    public Task<IResult> GetSummary(
         [FromQuery] int? semesterId,
         [FromQuery] int? facultyId,
         [FromQuery] int? departmentId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return Results.Json(await _statisticsService.GetSummary(semesterId, facultyId, departmentId, cancellationToken));
-        }
-        catch (DocumentValidationException e)
-        {
-            return Results.BadRequest(new { error = e.Message });
-        }
-        catch (DocumentNotFoundException e)
-        {
-            return Results.NotFound(new { error = e.Message });
-        }
-        catch (Exception e)
-        {
-            return Results.Problem(e.Message);
-        }
-    }
+        CancellationToken cancellationToken) => Execute(async () =>
+        Results.Json(await _statisticsService.GetSummary(User, semesterId, facultyId, departmentId, cancellationToken)));
 
     [HttpGet]
     [ProducesResponseType(typeof(DepartmentStatisticsDetailsDto), StatusCodes.Status200OK)]
-    public async Task<IResult> GetDepartmentDetails(
+    public Task<IResult> GetDepartmentDetails(
         [FromQuery] int? semesterId,
         [FromQuery] int? departmentId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return Results.Json(await _statisticsService.GetDepartmentDetails(semesterId, departmentId, cancellationToken));
-        }
-        catch (DocumentValidationException e)
-        {
-            return Results.BadRequest(new { error = e.Message });
-        }
-        catch (DocumentNotFoundException e)
-        {
-            return Results.NotFound(new { error = e.Message });
-        }
-        catch (Exception e)
-        {
-            return Results.Problem(e.Message);
-        }
-    }
+        CancellationToken cancellationToken) => Execute(async () =>
+        Results.Json(await _statisticsService.GetDepartmentDetails(User, semesterId, departmentId, cancellationToken)));
 }
