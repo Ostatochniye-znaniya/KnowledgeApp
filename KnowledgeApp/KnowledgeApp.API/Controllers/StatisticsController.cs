@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace KnowledgeApp.API.Controllers;
 
-[Authorize]
+//[Authorize]
 public sealed class StatisticsController : DocumentControllerBase
 {
     private readonly StatisticsService _statisticsService;
