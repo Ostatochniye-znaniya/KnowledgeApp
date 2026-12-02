@@ -83,7 +83,7 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
     [Fact]
     public async Task ScheduleUpload_StoresFileInMinio_AndDownloadsSameBytes()
     {
-        using var client = CreateClientWithMinio();
+        using var client = await CreateAuthedClientWithMinio();
         var pdf = Pdf("первая версия");
 
         using var upload = await UploadSchedule(client, pdf, "График ФИТ.pdf");
@@ -106,7 +106,7 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
     [Fact]
     public async Task ScheduleReupload_ReplacesFileAndDeletesPrevious()
     {
-        using var client = CreateClientWithMinio();
+        using var client = await CreateAuthedClientWithMinio();
         using (var first = await UploadSchedule(client, Pdf("первая версия"), "v1.pdf"))
             Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         var firstKey = Assert.Single(await ListKeys());
@@ -127,7 +127,7 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
     [Fact]
     public async Task ScheduleUpload_NotPdf_IsRejectedAndNothingStored()
     {
-        using var client = CreateClientWithMinio();
+        using var client = await CreateAuthedClientWithMinio();
 
         using var response = await UploadSchedule(client, Encoding.UTF8.GetBytes("<html/>"), "fake.pdf");
 
@@ -138,7 +138,7 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
     [Fact]
     public async Task ScheduleDownload_FileMissingInStorage_ReturnsNotFound()
     {
-        using var client = CreateClientWithMinio();
+        using var client = await CreateAuthedClientWithMinio();
         using var upload = await UploadSchedule(client, Pdf("удалим из хранилища"), "lost.pdf");
         var id = (await upload.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
         await _s3.DeleteObjectAsync(_bucket, Assert.Single(await ListKeys()));
@@ -151,6 +151,20 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
     private S3FileStorage CreateStorage() =>
         new(_minio.CreateOptions(_bucket), NullLogger<S3FileStorage>.Instance);
 
+    /// <summary>
+    /// ScheduleDocument берёт факультет из current_user cookie (TestCurrentUserProvider).
+    /// MOCK выставляет cookie через auth/me — не через Claims.
+    /// </summary>
+    private async Task<HttpClient> CreateAuthedClientWithMinio()
+    {
+        var client = CreateClientWithMinio();
+        using var me = new HttpRequestMessage(HttpMethod.Get, "auth/me");
+        me.Headers.Add("X-Mock-Role", "admin");
+        using var response = await client.SendAsync(me);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return client;
+    }
+
     private HttpClient CreateClientWithMinio()
     {
         var options = _minio.CreateOptions(_bucket);
@@ -161,7 +175,8 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
         }));
         return factory.CreateClient(new WebApplicationFactoryClientOptions
         {
-            BaseAddress = new Uri($"http://localhost{KnowledgeAppFactory.PathBase}/")
+            BaseAddress = new Uri($"http://localhost{KnowledgeAppFactory.PathBase}/"),
+            HandleCookies = true
         });
     }
 
