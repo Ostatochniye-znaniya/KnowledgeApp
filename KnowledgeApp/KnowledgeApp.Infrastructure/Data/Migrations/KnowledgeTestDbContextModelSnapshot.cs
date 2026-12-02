@@ -278,6 +278,10 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("Course")
+                        .HasColumnType("int")
+                        .HasColumnName("course");
+
                     b.Property<DateTime>("DecidedAt")
                         .HasColumnType("datetime(6)")
                         .HasColumnName("decided_at");
@@ -317,7 +321,7 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
 
                     b.HasIndex("SemesterId");
 
-                    b.HasIndex("StudyProgramId", "SemesterId")
+                    b.HasIndex("StudyProgramId", "SemesterId", "Course")
                         .IsUnique();
 
                     b.ToTable("group_participation_decisions", (string)null);
@@ -833,6 +837,11 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("EducationLevel")
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("education_level");
+
                     b.Property<string>("GroupNumber")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -845,6 +854,11 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("is_active");
 
+                    b.Property<string>("StudyForm")
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("study_form");
+
                     b.Property<int>("StudyProgramId")
                         .HasColumnType("int")
                         .HasColumnName("study_program_id");
@@ -854,7 +868,12 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
 
                     b.HasIndex(new[] { "StudyProgramId" }, "study_program_id");
 
-                    b.ToTable("study_groups", (string)null);
+                    b.ToTable("study_groups", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_study_groups_education_level", "`education_level` IN ('bachelor', 'specialist', 'master')");
+
+                            t.HasCheckConstraint("CK_study_groups_study_form", "`study_form` IN ('full_time', 'part_time', 'correspondence')");
+                        });
                 });
 
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.StudyProgram", b =>

@@ -7,6 +7,8 @@ using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Entities;
 using KnowledgeApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Options;
 using MySqlConnector;
 
@@ -25,15 +27,31 @@ internal static class HodParticipationChecks
             Check(db.Database.GetDbConnection().Database == database, "Проверка должна использовать отдельную БД");
             try
             {
-                // Проверяем именно цепочку миграций, а не только EnsureCreated.
+                await db.GetService<IMigrator>().MigrateAsync("20261125132255_AddTestingRecommendedTime");
+                await db.Database.ExecuteSqlRawAsync("""
+                    INSERT INTO study_programs (name) VALUES ('Профиль до миграции');
+                    INSERT INTO study_groups (group_number, study_program_id)
+                    SELECT '251-987', id FROM study_programs WHERE name = 'Профиль до миграции';
+                    INSERT INTO group_participation_decisions (study_program_id, semester_id, selected_group_id, decided_at)
+                    SELECT g.study_program_id, s.id, g.id, UTC_TIMESTAMP()
+                    FROM study_groups g JOIN semesters s ON s.semester_year = 2026 AND s.semester_part = 2
+                    WHERE g.group_number = '251-987';
+                    """);
                 await db.Database.MigrateAsync();
+                Check(await db.GroupParticipationDecisions.AnyAsync(d => d.Course == 2),
+                    "Миграция переносит прежнее решение на курс выбранной группы");
+                await db.GroupParticipationDecisions.ExecuteDeleteAsync();
                 var faculty = new Faculty { FacultyName = "Факультет проверки HOD" };
                 var department = new Department { Name = "Кафедра проверки HOD", Faculty = faculty };
                 var otherDepartment = new Department { Name = "Чужая кафедра", Faculty = faculty };
                 var user = new User { Name = "Проверяющий HOD", Email = "hod-test@example.invalid", Password = "", Department = department };
                 StudyProgram Profile(string name, Department owner, int count) => new() {
                     Name = name, Department = owner, CypherOfTheDirection = "09.03.03",
-                    StudyGroups = Enumerable.Range(1, count).Select(i => new StudyGroup { GroupNumber = "241-" + i.ToString("000") }).ToList() };
+                    StudyGroups = Enumerable.Range(1, count).Select(i => new StudyGroup
+                    {
+                        GroupNumber = "241-" + i.ToString("000"), StudyForm = TestingStudyEligibility.FullTime,
+                        EducationLevel = TestingStudyEligibility.Specialist
+                    }).ToList() };
                 var profile = Profile("Три активные и архивная", department, 4);
                 var pair = Profile("Две группы", department, 2);
                 var single = Profile("Одна активная", department, 2);
@@ -112,6 +130,7 @@ internal static class HodParticipationChecks
                 var disciplines = new GroupDisciplineService(new GroupDisciplineRepository(db), actor, settings, clock);
                 Check((await disciplines.GetGroupsAsync(null)).Count == 0, "До подтверждения нет новых групп на выборе дисциплин");
 
+                HodProfileDecisionRequest Decision(int programId, int? groupId, string? reason) => new(programId, groupId, reason, 3);
                 Task<HodGroupsResponse> Save(params HodProfileDecisionRequest[] decisions) => planning.UpdateForHod(
                     new UpdateHodGroupsRequest { CurrentSemesterId = current.Id, Version = hod.Plan!.Version, Decisions = decisions.ToList() }, default);
                 // Новая активная группа не даёт заменить уже выданный автоподбор.
@@ -119,18 +138,18 @@ internal static class HodParticipationChecks
                 hod = await planning.GetForHod(default);
                 Check(hod.Choices.Single(c => c.StudyProgramId == single.Id).EligibleGroupIds.SequenceEqual(new[] { singles[0].Id }),
                     "У автоподбора доступно только восстановление исходной группы");
-                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(single.Id, singles[1].Id, "Обход автоподбора")));
+                await Reject<PlanningRuleException>(() => Save(Decision(single.Id, singles[1].Id, "Обход автоподбора")));
                 Check(!await db.GroupParticipationDecisions.AnyAsync(), "Запрещённая замена не сохраняет решение");
                 await db.StudyGroups.Where(g => g.Id == singles[1].Id).ExecuteUpdateAsync(s => s.SetProperty(g => g.IsActive, false));
                 hod = await planning.GetForHod(default);
-                await Reject<DocumentAccessException>(() => Save(new HodProfileDecisionRequest(foreign.Id, foreign.StudyGroups.Single().Id, "Причина")));
-                await Reject<ArgumentException>(() => Save(new HodProfileDecisionRequest(profile.Id, groups[2].Id, " ")));
-                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(profile.Id, pairs[0].Id, "Чужой профиль")));
-                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(profile.Id, groups[0].Id, "Нельзя повторять")));
-                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(profile.Id, groups[3].Id, "Архив")));
-                hod = await Save(new HodProfileDecisionRequest(profile.Id, groups[2].Id, "Замена рекомендованной группы"),
-                    new(pair.Id, pairs[0].Id, null), new(single.Id, null, "Нет возможности провести проверку"),
-                    new(archive.Id, archivedGroups[1].Id, "Рекомендованная группа расформирована"));
+                await Reject<DocumentAccessException>(() => Save(Decision(foreign.Id, foreign.StudyGroups.Single().Id, "Причина")));
+                await Reject<ArgumentException>(() => Save(Decision(profile.Id, groups[2].Id, " ")));
+                await Reject<PlanningRuleException>(() => Save(Decision(profile.Id, pairs[0].Id, "Чужой профиль")));
+                await Reject<PlanningRuleException>(() => Save(Decision(profile.Id, groups[0].Id, "Нельзя повторять")));
+                await Reject<PlanningRuleException>(() => Save(Decision(profile.Id, groups[3].Id, "Архив")));
+                hod = await Save(Decision(profile.Id, groups[2].Id, "Замена рекомендованной группы"),
+                    Decision(pair.Id, pairs[0].Id, null), Decision(single.Id, null, "Нет возможности провести проверку"),
+                    Decision(archive.Id, archivedGroups[1].Id, "Рекомендованная группа расформирована"));
                 Check((await db.GroupParticipationDecisions.CountAsync()) == 4, "Пакет сохранён целиком");
                 Check((await db.RecommendationHistory.SingleAsync(r => r.StudyGroupId == groups[1].Id && r.SemesterId == current.Id)).Author == "manual",
                     "Исходная рекомендация ЛПР сохранена");
@@ -144,7 +163,7 @@ internal static class HodParticipationChecks
                     "Отмена автоподбора сохраняется при повторном открытии");
                 await db.StudyGroups.Where(g => g.Id == singles[1].Id).ExecuteUpdateAsync(s => s.SetProperty(g => g.IsActive, true));
                 hod = await planning.GetForHod(default);
-                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(single.Id, singles[1].Id, "Замена после отмены")));
+                await Reject<PlanningRuleException>(() => Save(Decision(single.Id, singles[1].Id, "Замена после отмены")));
                 await db.StudyGroups.Where(g => g.Id == singles[1].Id).ExecuteUpdateAsync(s => s.SetProperty(g => g.IsActive, false));
                 hod = await planning.GetForHod(default);
                 var lpr = await planning.Get(null, null, default);
@@ -153,11 +172,11 @@ internal static class HodParticipationChecks
                     "ЛПР видит обе стороны решения");
                 Check((await disciplines.GetGroupsAsync(null)).Select(g => g.GroupId).Order().SequenceEqual(new[] { groups[2].Id, pairs[0].Id, archivedGroups[1].Id }.Order()),
                     "Выбор дисциплин использует итог HOD и текущий, а не самый поздний семестр");
-                hod = await Save(new HodProfileDecisionRequest(single.Id, singles[0].Id, null));
+                hod = await Save(Decision(single.Id, singles[0].Id, null));
                 Check(hod.Choices.Single(c => c.StudyProgramId == single.Id).SelectedGroupId == singles[0].Id
                     && (await db.RecommendationHistory.SingleAsync(r => r.StudyGroupId == singles[0].Id && r.SemesterId == current.Id)).Author == "automatic",
                     "Снятую автоматическую рекомендацию можно восстановить без смены источника");
-                hod = await Save(new HodProfileDecisionRequest(single.Id, null, "Повторная отмена автоподбора"));
+                hod = await Save(Decision(single.Id, null, "Повторная отмена автоподбора"));
                 await Reject<PlanningRuleException>(() => planning.Update(new UpdateGroupsTestingRequest {
                     CurrentSemesterId = current.Id, Version = hod.Plan!.Version, Changes = [new(groups[1].Id, current.Id, false)] }, default));
                 await planning.AutoFill(default);
@@ -167,21 +186,102 @@ internal static class HodParticipationChecks
                 Check(firstDecision.DecidedByUserId == user.Id && firstDecision.Reason == "Замена рекомендованной группы", "Сохраняются причина и автор");
 
                 // Пока места пустые, решение можно отменить; затем снова выбрать ту же группу.
-                hod = await Save(new HodProfileDecisionRequest(profile.Id, null, "Отмена до назначения дисциплин"));
+                hod = await Save(Decision(profile.Id, null, "Отмена до назначения дисциплин"));
                 Check(!await db.Testings.AnyAsync(t => t.GroupId == groups[2].Id && t.SemesterId == current.Id), "Пустые места отменённой группы удалены");
-                hod = await Save(new HodProfileDecisionRequest(profile.Id, groups[2].Id, "Участие восстановлено"));
+                hod = await Save(Decision(profile.Id, groups[2].Id, "Участие восстановлено"));
                 var discipline = new Discipline { Name = "Дисциплина проверки", DepartmentId = department.Id };
                 db.Disciplines.Add(discipline); await db.SaveChangesAsync();
                 db.StudyProgramDisciplines.Add(new StudyProgramDiscipline { StudyProgramId = profile.Id, DisciplineId = discipline.Id });
                 await db.SaveChangesAsync();
                 await disciplines.SetDisciplinesAsync(groups[2].Id, [discipline.Id], null);
                 var oldVersion = hod.Plan!.Version;
-                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(profile.Id, groups[1].Id, "Устаревшая версия")));
+                await Reject<PlanningRuleException>(() => Save(Decision(profile.Id, groups[1].Id, "Устаревшая версия")));
                 hod = await planning.GetForHod(default);
                 Check(!hod.Choices.Single(c => c.StudyProgramId == profile.Id).Editable, "После выбора дисциплин замена заблокирована");
-                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(profile.Id, groups[1].Id, "Уже есть дисциплины")));
+                await Reject<PlanningRuleException>(() => Save(Decision(profile.Id, groups[1].Id, "Уже есть дисциплины")));
                 Check(hod.Plan!.Version > oldVersion, "Изменение дисциплин обновляет общую версию плана");
                 Check(await db.Testings.AnyAsync(t => t.GroupId == groups[2].Id && t.DisciplineId == discipline.Id), "Заблокированная замена не теряет дисциплины");
+
+                StudyGroup Bachelor(string number, string? form = TestingStudyEligibility.FullTime) => new()
+                {
+                    GroupNumber = number, StudyForm = form, EducationLevel = TestingStudyEligibility.Bachelor
+                };
+                var secondA = Bachelor("251-701");
+                var secondB = Bachelor("251-702");
+                var thirdA = Bachelor("241-701");
+                var thirdB = Bachelor("241-702");
+                var first = Bachelor("261-701");
+                var fourth = Bachelor("231-701");
+                var evening = Bachelor("251-703", TestingStudyEligibility.PartTime);
+                var unknown = Bachelor("251-704", null);
+                var mixedCourses = new StudyProgram
+                {
+                    Name = "Несколько курсов", DepartmentId = department.Id,
+                    StudyGroups = [secondA, secondB, thirdA, thirdB, first, fourth, evening, unknown]
+                };
+                db.StudyPrograms.Add(mixedCourses);
+                await db.SaveChangesAsync();
+
+                plan = await planning.AutoFill(default);
+                var buckets = plan.StudyPrograms.Where(p => p.StudyProgramId == mixedCourses.Id).ToDictionary(p => p.Course);
+                Check(buckets.Keys.Order().SequenceEqual(new[] { 1, 2, 3 })
+                    && buckets[2].Groups.Select(g => g.GroupId).Order().SequenceEqual(new[] { secondA.Id, secondB.Id }.Order()),
+                    "ЛПР видит курсы отдельно и не видит четвёртый курс бакалавриата и неподходящие формы");
+                var firstCells = buckets[1].Groups.Single().PlannedTestings;
+                Check(!firstCells.Single(c => c.SemesterId == current.Id).Editable
+                    && !firstCells.Single(c => c.SemesterId == current.Id).Planned,
+                    "Первый курс бакалавриата не назначается в осенний семестр");
+                var springId = plan.Semesters.Single(s => s.SemesterYear == 2027 && s.SemesterPart == 1).Id;
+                Check(firstCells.Single(c => c.SemesterId == springId).Planned, "Первый курс можно запланировать на весну");
+
+                Task<GroupsTestingResponse> Choose(params GroupsTestingChange[] changes) => planning.Update(new UpdateGroupsTestingRequest
+                    { CurrentSemesterId = current.Id, Version = plan.Version, Changes = changes.ToList() }, default);
+                await Reject<PlanningRuleException>(() => Choose(new GroupsTestingChange(first.Id, current.Id, true)));
+                await Reject<PlanningRuleException>(() => Choose(new GroupsTestingChange(evening.Id, current.Id, true)));
+                await Reject<PlanningRuleException>(() => Choose(new(secondA.Id, current.Id, true), new(secondB.Id, current.Id, true)));
+                plan = await Choose(new(secondA.Id, current.Id, true), new(thirdA.Id, current.Id, true));
+
+                hod = await planning.GetForHod(default);
+                var courseChoices = hod.Choices.Where(c => c.StudyProgramId == mixedCourses.Id).ToDictionary(c => c.Course);
+                Check(courseChoices.Count == 2 && courseChoices[2].RecommendedGroupId == secondA.Id
+                    && courseChoices[3].RecommendedGroupId == thirdA.Id, "Завкафедры видит обе рекомендации на текущий семестр");
+                await Reject<ArgumentException>(() => Save(new(mixedCourses.Id, secondA.Id, null, 2),
+                    new(mixedCourses.Id, secondB.Id, "Дубликат курса", 2)));
+                await Reject<PlanningRuleException>(() => Save(new HodProfileDecisionRequest(mixedCourses.Id, thirdB.Id, "Другой курс", 2)));
+                hod = await Save(new(mixedCourses.Id, secondB.Id, "Замена внутри второго курса", 2),
+                    new(mixedCourses.Id, thirdA.Id, null, 3));
+                Check(await db.GroupParticipationDecisions.CountAsync(d => d.StudyProgramId == mixedCourses.Id
+                    && d.SemesterId == current.Id) == 2, "Оба решения сохранены в одном профиле");
+                var slotIds = await db.Testings.Where(t => t.GroupId == thirdA.Id)
+                    .OrderBy(t => t.Id).Select(t => t.Id).ToArrayAsync();
+                hod = await Save(new HodProfileDecisionRequest(mixedCourses.Id, null, "Отмена только второго курса", 2));
+                Check(slotIds.Length == 2 && (await db.Testings.Where(t => t.GroupId == thirdA.Id)
+                    .OrderBy(t => t.Id).Select(t => t.Id).ToArrayAsync()).SequenceEqual(slotIds)
+                    && !await db.Testings.AnyAsync(t => t.GroupId == secondB.Id),
+                    "Отмена второго курса не затрагивает тестирования третьего");
+                Check((await disciplines.GetGroupsAsync(current.Id)).Any(g => g.GroupId == thirdA.Id),
+                    "После независимых подтверждений группа доступна на выборе дисциплин");
+
+                var departmentFirst = Bachelor("251-711");
+                var departmentSecond = Bachelor("251-712");
+                var withoutRecommendation = new StudyProgram
+                {
+                    Name = "Выбор кафедры без рекомендации", DepartmentId = department.Id,
+                    StudyGroups = [departmentFirst, departmentSecond]
+                };
+                db.StudyPrograms.Add(withoutRecommendation);
+                await db.SaveChangesAsync();
+                hod = await planning.GetForHod(default);
+                Check(hod.Choices.Single(c => c.StudyProgramId == withoutRecommendation.Id).RecommendedGroupId is null,
+                    "Для ручного выбора ЛПР ещё не рекомендовал группу");
+                hod = await Save(new HodProfileDecisionRequest(withoutRecommendation.Id, departmentFirst.Id, "", 2));
+                Check(await db.GroupParticipationDecisions.AnyAsync(d => d.StudyProgramId == withoutRecommendation.Id
+                    && d.SelectedGroupId == departmentFirst.Id && d.RecommendedGroupId == null && d.Reason == null)
+                    && await db.Testings.CountAsync(t => t.GroupId == departmentFirst.Id && t.SemesterId == current.Id) == 2,
+                    "Первый выбор кафедры без рекомендации сохраняется без причины и создаёт места для дисциплин");
+                hod = await Save(new HodProfileDecisionRequest(withoutRecommendation.Id, null, null, 2));
+                Check(!await db.Testings.AnyAsync(t => t.GroupId == departmentFirst.Id),
+                    "Снятие собственного выбора до начала работы не требует причины без рекомендации ЛПР");
                 Console.WriteLine("PASS HOD: миграции, область кафедры, замена/отказ, архив, циклы, дисциплины и версии (MySQL)");
             }
             finally { await db.Database.EnsureDeletedAsync(); }

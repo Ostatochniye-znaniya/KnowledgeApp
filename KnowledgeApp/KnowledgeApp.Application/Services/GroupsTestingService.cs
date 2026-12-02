@@ -99,16 +99,16 @@ public sealed partial class GroupsTestingService(
 
     private void ApplyChanges(Snapshot snapshot, IReadOnlyList<GroupsTestingChange> changes)
     {
-        var groups = snapshot.Programs.SelectMany(p => p.StudyGroups).Select(g => g.Id).ToHashSet();
         foreach (var change in changes)
         {
-            if (!groups.Contains(change.GroupId) || !snapshot.PlanningIds.Contains(change.SemesterId))
+            if (!snapshot.Groups.TryGetValue(change.GroupId, out var group)
+                || !snapshot.GroupCohorts.TryGetValue(group.Id, out var cohort)
+                || !snapshot.PlanningIds.Contains(change.SemesterId))
                 throw new ArgumentException("Группа или семестр не входят в текущий план");
-            if (change.SemesterId == snapshot.Current.Id && snapshot.Decisions.Any(d =>
-                    d.StudyProgramId == snapshot.GroupPrograms[change.GroupId]))
-                throw new PlanningRuleException("Участие по этому профилю уже подтверждено кафедрой.");
-            if (!snapshot.Programs.SelectMany(p => p.StudyGroups).Single(g => g.Id == change.GroupId).IsActive && change.Planned)
-                throw new PlanningRuleException("Архивную группу нельзя назначить на тестирование.");
+            if (change.SemesterId == snapshot.Current.Id && snapshot.DecisionFor(cohort) is not null)
+                throw new PlanningRuleException("Участие по этому профилю и курсу уже подтверждено кафедрой.");
+            if (change.Planned && (!group.IsActive || !MatchesRules(group, snapshot.Semesters[change.SemesterId])))
+                throw new PlanningRuleException("Группа не подходит для тестирования в этом семестре.");
             var existing = snapshot.Assignments.Find(a => a.GroupId == change.GroupId && a.SemesterId == change.SemesterId);
             if (existing?.Locked == true || existing?.Author == "automatic")
             {
@@ -121,17 +121,31 @@ public sealed partial class GroupsTestingService(
         // Проверяется итог всего пакета, поэтому порядок снятия и назначения не важен.
     }
 
-    private Dictionary<int, ProfilePlan> Evaluate(Snapshot snapshot)
+    private static bool MatchesRules(StudyGroup group, Semester semester) =>
+        TestingStudyEligibility.Allows(group.StudyForm, group.EducationLevel,
+            TestingStudyEligibility.CourseAt(group.GroupNumber, new(semester.Id, semester.SemesterYear, semester.SemesterPart)),
+            semester.SemesterPart);
+
+    private static IEnumerable<Participation> CohortHistory(Snapshot snapshot, CohortKey key) =>
+        snapshot.History.Where(h => h.Completed && snapshot.GroupCohorts.GetValueOrDefault(h.GroupId) == key)
+            .Select(h => new Participation(h.GroupId, snapshot.Semesters[h.SemesterId].SemesterYear * 2
+                + snapshot.Semesters[h.SemesterId].SemesterPart - 1));
+
+    private static Dictionary<int, HashSet<int>> EligibleBySemester(Snapshot snapshot, Cohort cohort) =>
+        snapshot.PlanningIds.ToDictionary(id => id, id => cohort.Groups
+            .Where(g => g.IsActive && MatchesRules(g, snapshot.Semesters[id])).Select(g => g.Id).ToHashSet());
+
+    private Dictionary<CohortKey, ProfilePlan> Evaluate(Snapshot snapshot)
     {
-        var history = snapshot.History.Where(h => h.Completed).ToLookup(h => snapshot.GroupPrograms[h.GroupId]);
         var window = snapshot.Window.Where(s => s.Period != "past")
             .Select(s => new PlanningSemester(s.Id, s.SemesterYear, s.SemesterPart)).ToArray();
-        return snapshot.Programs.ToDictionary(p => p.Id, p =>
+        return snapshot.Cohorts.ToDictionary(c => c.Key, c =>
         {
-            var active = p.StudyGroups.Where(g => g.IsActive).Select(g => g.Id).ToArray();
-            var assignments = snapshot.Assignments.Where(a => snapshot.GroupPrograms[a.GroupId] == p.Id
-                && (active.Contains(a.GroupId) || a.Locked)).ToList();
-            var decision = snapshot.Decisions.SingleOrDefault(d => d.StudyProgramId == p.Id);
+            var allowed = EligibleBySemester(snapshot, c);
+            var active = allowed.Values.SelectMany(ids => ids).Distinct().ToArray();
+            var assignments = snapshot.Assignments.Where(a => snapshot.GroupCohorts.GetValueOrDefault(a.GroupId) == c.Key
+                && (a.Locked || allowed[a.SemesterId].Contains(a.GroupId))).ToList();
+            var decision = snapshot.DecisionFor(c.Key);
             var skipped = new HashSet<int>();
             if (decision is not null)
             {
@@ -140,40 +154,46 @@ public sealed partial class GroupsTestingService(
                     assignments.Add(new(selected, snapshot.Current.Id, "manual", Locked: true));
                 else skipped.Add(snapshot.Current.Id);
             }
-            return GroupTestingPlanner.Calculate(active,
-                history[p.Id].Select(h => new Participation(h.GroupId, snapshot.Semesters[h.SemesterId].SemesterYear * 2
-                    + snapshot.Semesters[h.SemesterId].SemesterPart - 1)), window, assignments, skipped);
+            return GroupTestingPlanner.Calculate(active, CohortHistory(snapshot, c.Key), window, assignments, skipped, allowed);
         });
     }
 
     // Для расчёта будущего учитываем решение HOD, в recommendation_history сохраняем исходный выбор ЛПР.
     private static Dictionary<(int, int), PlanAssignment> RecommendationAssignments(Snapshot snapshot,
-        Dictionary<int, ProfilePlan> evaluation)
+        Dictionary<CohortKey, ProfilePlan> evaluation)
     {
         var result = evaluation.Values.SelectMany(p => p.Assignments).ToDictionary(a => (a.GroupId, a.SemesterId));
+        // Пока справочник дополняют, сохраняем прежние рекомендации для неклассифицированных групп.
+        foreach (var original in snapshot.Assignments.Where(a => snapshot.Groups[a.GroupId].StudyForm is null
+            || snapshot.Groups[a.GroupId].EducationLevel is null))
+            result.TryAdd((original.GroupId, original.SemesterId), original);
         // Архивирование после выпуска рекомендаций не стирает исходную строку текущего семестра.
         // HOD сможет отказаться от неё и указать замену, сохранив объяснение.
-        var archived = snapshot.Programs.SelectMany(p => p.StudyGroups).Where(g => !g.IsActive).Select(g => g.Id).ToHashSet();
-        foreach (var original in snapshot.Assignments.Where(a => a.SemesterId == snapshot.Current.Id && archived.Contains(a.GroupId)))
+        foreach (var original in snapshot.Assignments.Where(a => a.Locked && !snapshot.GroupCohorts.ContainsKey(a.GroupId)))
+            result.TryAdd((original.GroupId, original.SemesterId), original);
+        foreach (var original in snapshot.Assignments.Where(a => a.SemesterId == snapshot.Current.Id
+            && !snapshot.Groups[a.GroupId].IsActive && MatchesRules(snapshot.Groups[a.GroupId], snapshot.Semesters[a.SemesterId])))
         {
-            var program = snapshot.GroupPrograms[original.GroupId];
-            foreach (var key in result.Keys.Where(k => k.SemesterId == snapshot.Current.Id && snapshot.GroupPrograms[k.GroupId] == program).ToArray())
+            var cohort = snapshot.GroupCohorts[original.GroupId];
+            foreach (var key in result.Keys.Where(k => k.SemesterId == snapshot.Current.Id && snapshot.GroupCohorts.GetValueOrDefault(k.GroupId) == cohort).ToArray())
                 result.Remove(key);
             result[(original.GroupId, original.SemesterId)] = original;
         }
         foreach (var decision in snapshot.Decisions)
         {
+            if (decision.Course is not int course) continue;
+            var cohort = new CohortKey(decision.StudyProgramId, course);
             foreach (var key in result.Keys.Where(k => k.SemesterId == snapshot.Current.Id
-                && snapshot.GroupPrograms[k.GroupId] == decision.StudyProgramId).ToArray())
+                && snapshot.GroupCohorts.GetValueOrDefault(k.GroupId) == cohort).ToArray())
                 result.Remove(key);
             foreach (var original in snapshot.Assignments.Where(a => a.SemesterId == snapshot.Current.Id
-                && snapshot.GroupPrograms[a.GroupId] == decision.StudyProgramId))
+                && snapshot.GroupCohorts.GetValueOrDefault(a.GroupId) == cohort))
                 result[(original.GroupId, original.SemesterId)] = original;
         }
         return result;
     }
 
-    private async Task<bool> SynchronizeRecommendations(Snapshot snapshot, Dictionary<int, ProfilePlan> evaluation,
+    private async Task<bool> SynchronizeRecommendations(Snapshot snapshot, Dictionary<CohortKey, ProfilePlan> evaluation,
         CancellationToken ct)
     {
         var desired = RecommendationAssignments(snapshot, evaluation);
@@ -213,8 +233,16 @@ public sealed partial class GroupsTestingService(
         var planningIds = window.Where(s => s.Period != "past").Select(s => s.Id).ToArray();
         var programs = await context.StudyPrograms.AsNoTracking().Include(p => p.StudyGroups)
             .Include(p => p.Department).ThenInclude(d => d!.Faculty).OrderBy(p => p.Id).ToListAsync(ct);
-        var groupPrograms = programs.SelectMany(p => p.StudyGroups.Select(g => (g.Id, Program: p.Id)))
-            .ToDictionary(g => g.Id, g => g.Program);
+        var groups = programs.SelectMany(p => p.StudyGroups).ToDictionary(g => g.Id);
+        var currentSemester = semesters.Single(s => s.Id == current);
+        var currentPeriod = new PlanningSemester(current, currentSemester.SemesterYear, currentSemester.SemesterPart);
+        var cohorts = programs.SelectMany(program => program.StudyGroups
+            .Select(g => (Group: g, Course: TestingStudyEligibility.CourseAt(g.GroupNumber, currentPeriod)))
+            .Where(item => item.Course.HasValue)
+            .GroupBy(item => item.Course!.Value)
+            .Select(items => new Cohort(new(program.Id, items.Key), program, items.Select(item => item.Group).ToArray())))
+            .ToArray();
+        var groupCohorts = cohorts.SelectMany(c => c.Groups.Select(g => (g.Id, c.Key))).ToDictionary(g => g.Id, g => g.Key);
         var decisions = await context.GroupParticipationDecisions.AsNoTracking().Where(d => d.SemesterId == current).ToListAsync(ct);
         var tests = await context.Testings.AsNoTracking().Where(t => t.SemesterId != null)
             .Select(t => new {
@@ -225,7 +253,7 @@ public sealed partial class GroupsTestingService(
                     || context.TestingTeacherApprovals.Any(a => a.TestingId == t.Id) })
             .ToListAsync(ct);
         var semesterIds = semesters.Select(s => s.Id).ToHashSet();
-        var validTests = tests.Where(t => groupPrograms.ContainsKey(t.GroupId) && semesterIds.Contains(t.SemesterId)).ToList();
+        var validTests = tests.Where(t => groups.ContainsKey(t.GroupId) && semesterIds.Contains(t.SemesterId)).ToList();
         var history = validTests.GroupBy(t => (t.GroupId, t.SemesterId))
             .Select(g => new HistoryRow(g.Key.GroupId, g.Key.SemesterId,
                 GroupTestingPlanner.HasCompletedTesting(g.Select(t => t.Status)))).ToList();
@@ -234,11 +262,13 @@ public sealed partial class GroupsTestingService(
         var assignments = rows.Select(p => new PlanAssignment(p.StudyGroupId, p.SemesterId, p.Author,
             historyKeys.Contains((p.StudyGroupId, p.SemesterId)))).ToList();
         var assignmentKeys = assignments.Select(a => (a.GroupId, a.SemesterId)).ToHashSet();
-        foreach (var row in history.Where(h => planningIds.Contains(h.SemesterId)
-            && !(h.SemesterId == current && decisions.Any(d => d.StudyProgramId == groupPrograms[h.GroupId]))))
+        var decidedCohorts = decisions.Where(d => d.Course.HasValue)
+            .Select(d => new CohortKey(d.StudyProgramId, d.Course!.Value)).ToHashSet();
+        foreach (var row in history.Where(h => planningIds.Contains(h.SemesterId) && groupCohorts.ContainsKey(h.GroupId)
+            && !(h.SemesterId == current && decidedCohorts.Contains(groupCohorts[h.GroupId]))))
             if (assignmentKeys.Add((row.GroupId, row.SemesterId)))
                 assignments.Add(new(row.GroupId, row.SemesterId, "manual", Locked: true));
-        return new(programs, semesters.ToDictionary(s => s.Id), window, groupPrograms, history, assignments, decisions,
+        return new(cohorts, semesters.ToDictionary(s => s.Id), window, groups, groupCohorts, history, assignments, decisions,
             validTests.Select(t => new TestingRow(t.Id, t.GroupId, t.SemesterId,
                 t.Started || GroupTestingPlanner.HasCompletedTesting([t.Status]))).ToList());
     }
@@ -253,7 +283,7 @@ public sealed partial class GroupsTestingService(
     }
 
     private static GroupsTestingResponse ToResponse(Snapshot snapshot, long version,
-        Dictionary<int, ProfilePlan> evaluation, int? facultyId, string? direction, int? departmentId = null)
+        Dictionary<CohortKey, ProfilePlan> evaluation, int? facultyId, string? direction, int? departmentId = null)
     {
         var stored = snapshot.Assignments.ToDictionary(a => (a.GroupId, a.SemesterId));
         var expected = RecommendationAssignments(snapshot, evaluation);
@@ -261,29 +291,43 @@ public sealed partial class GroupsTestingService(
             !stored.TryGetValue(p.Key, out var existing) || existing.Author != p.Value.Author);
         var past = snapshot.Window.Where(s => s.Period == "past").ToList();
         var history = snapshot.History.ToDictionary(h => (h.GroupId, h.SemesterId));
-        var programs = snapshot.Programs.Where(p => p.StudyGroups.Count > 0
-                && (!facultyId.HasValue || p.Department?.FacultyId == facultyId)
-                && (!departmentId.HasValue || p.DepartmentId == departmentId)
-                && (string.IsNullOrEmpty(direction) || string.Equals(p.CypherOfTheDirection, direction, StringComparison.OrdinalIgnoreCase)))
-            .Select(p => new TestingStudyProgramDto(p.Id, p.Name, p.CypherOfTheDirection,
-                p.Department?.FacultyId, p.Department?.Faculty?.FacultyName,
-                p.StudyGroups.OrderBy(g => g.GroupNumber).Select(g => new TestingGroupDto(g.Id, g.GroupNumber, null,
+        int[] visibleSemesters = departmentId.HasValue ? [snapshot.Current.Id] : snapshot.PlanningIds;
+        var programs = snapshot.Cohorts
+            .Where(c => (!facultyId.HasValue || c.Program.Department?.FacultyId == facultyId)
+                && (!departmentId.HasValue || c.Program.DepartmentId == departmentId)
+                && (string.IsNullOrEmpty(direction) || string.Equals(c.Program.CypherOfTheDirection, direction, StringComparison.OrdinalIgnoreCase)))
+            .Select(c => (Cohort: c, Groups: c.Groups
+                .Where(g => visibleSemesters.Any(id => MatchesRules(g, snapshot.Semesters[id])))
+                .OrderBy(g => g.GroupNumber).ToArray()))
+            .Where(item => item.Groups.Length > 0)
+            .Select(item =>
+            {
+                var (cohort, groups) = item;
+                var program = cohort.Program;
+                var decision = snapshot.DecisionFor(cohort.Key);
+                int? VisibleGroup(int? id) => groups.Any(g => g.Id == id) ? id : null;
+                var courseGroups = groups.Select(g => new TestingGroupDto(g.Id, g.GroupNumber, cohort.Key.Course,
                     past.Select(s => new TestingHistoryCellDto(s.Id,
                         history.GetValueOrDefault((g.Id, s.Id))?.Completed)).ToArray(),
                     snapshot.Window.Where(s => s.Period != "past").Select(s =>
                     {
+                        if (!MatchesRules(g, snapshot.Semesters[s.Id]))
+                            return new PlannedTestingCellDto(s.Id, false, null, false, "Курс или форма обучения не подходят для этого семестра");
                         stored.TryGetValue((g.Id, s.Id), out var actual);
-                        var cell = evaluation[p.Id].Cells.GetValueOrDefault((g.Id, s.Id))
+                        var cell = evaluation[cohort.Key].Cells.GetValueOrDefault((g.Id, s.Id))
                             ?? new PlanCell(false, null, false, "Группа в архиве");
-                        var confirmed = s.Id == snapshot.Current.Id && snapshot.Decisions.Any(d => d.StudyProgramId == p.Id);
+                        var confirmed = s.Id == snapshot.Current.Id && decision is not null;
                         return new PlannedTestingCellDto(s.Id, actual is not null, actual?.Author,
                             !requiresRecalculation && cell.Editable && !confirmed && g.IsActive,
-                            requiresRecalculation ? "История изменилась. Выполните пересчёт плана."
+                            requiresRecalculation ? "Требуется пересчёт плана."
                                 : confirmed ? "Участие подтверждено кафедрой" : cell.RestrictionReason);
-                    }).ToArray(), g.IsActive)).ToArray(),
-                snapshot.Decisions.Where(d => d.StudyProgramId == p.Id)
-                    .Select(d => new ParticipationDecisionDto(d.RecommendedGroupId, d.SelectedGroupId, d.Reason, d.DecidedAt))
-                    .SingleOrDefault())).ToArray();
+                    }).ToArray(), g.IsActive)).ToArray();
+                return new TestingStudyProgramDto(program.Id, program.Name, program.CypherOfTheDirection,
+                    program.Department?.FacultyId, program.Department?.Faculty?.FacultyName, courseGroups,
+                    decision is null ? null : new ParticipationDecisionDto(
+                        VisibleGroup(decision.RecommendedGroupId), VisibleGroup(decision.SelectedGroupId), decision.Reason, decision.DecidedAt),
+                    cohort.Key.Course);
+            }).ToArray();
         var semester = snapshot.Semesters[snapshot.Current.Id];
         var period = semester.StudentListFormationStartDate is { } start && semester.StudentListFormationEndDate is { } end
             ? new StudentListFormationPeriodDto(start, end) : null;
@@ -292,20 +336,25 @@ public sealed partial class GroupsTestingService(
 
     private sealed record TestingRow(int Id, int GroupId, int SemesterId, bool Started);
     private sealed record HistoryRow(int GroupId, int SemesterId, bool Completed);
-    private sealed class Snapshot(List<StudyProgram> programs, Dictionary<int, Semester> semesters,
-        IReadOnlyList<TestingSemesterDto> window, Dictionary<int, int> groupPrograms,
+    private readonly record struct CohortKey(int StudyProgramId, int Course);
+    private sealed record Cohort(CohortKey Key, StudyProgram Program, StudyGroup[] Groups);
+    private sealed class Snapshot(Cohort[] cohorts, Dictionary<int, Semester> semesters,
+        IReadOnlyList<TestingSemesterDto> window, Dictionary<int, StudyGroup> groups, Dictionary<int, CohortKey> groupCohorts,
         List<HistoryRow> history, List<PlanAssignment> assignments, List<GroupParticipationDecision> decisions,
         List<TestingRow> tests)
     {
         public List<GroupParticipationDecision> Decisions { get; } = decisions;
         public List<TestingRow> Tests { get; } = tests;
-        public List<StudyProgram> Programs { get; } = programs;
+        public Cohort[] Cohorts { get; } = cohorts;
+        public Dictionary<int, StudyGroup> Groups { get; } = groups;
         public Dictionary<int, Semester> Semesters { get; } = semesters;
         public IReadOnlyList<TestingSemesterDto> Window { get; } = window;
         public TestingSemesterDto Current => Window.Single(s => s.Period == "current");
         public int[] PlanningIds => Window.Where(s => s.Period != "past").Select(s => s.Id).ToArray();
-        public Dictionary<int, int> GroupPrograms { get; } = groupPrograms;
+        public Dictionary<int, CohortKey> GroupCohorts { get; } = groupCohorts;
         public List<HistoryRow> History { get; } = history;
         public List<PlanAssignment> Assignments { get; set; } = assignments;
+        public GroupParticipationDecision? DecisionFor(CohortKey cohort) => Decisions.SingleOrDefault(d =>
+            d.StudyProgramId == cohort.StudyProgramId && d.Course == cohort.Course);
     }
 }

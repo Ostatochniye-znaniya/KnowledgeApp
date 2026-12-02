@@ -12,7 +12,7 @@ public sealed record TestingSemesterDto(int Id, int SemesterYear, int SemesterPa
 public sealed record TestingStudyProgramDto(
     int StudyProgramId, string StudyProgramName, string? CypherOfTheDirection,
     int? FacultyId, string? FacultyName, IReadOnlyList<TestingGroupDto> Groups,
-    ParticipationDecisionDto? ParticipationDecision = null);
+    ParticipationDecisionDto? ParticipationDecision = null, int Course = 1);
 public sealed record TestingGroupDto(
     int GroupId, string GroupNumber, int? Course,
     IReadOnlyList<TestingHistoryCellDto> TestingHistory, IReadOnlyList<PlannedTestingCellDto> PlannedTestings,
@@ -33,7 +33,7 @@ public sealed record ParticipationDecisionDto(int? RecommendedGroupId, int? Sele
     string? Reason, DateTime DecidedAt);
 public sealed record HodGroupsResponse(int DepartmentId, string DepartmentName,
     GroupsTestingResponse? Plan, IReadOnlyList<HodProfileChoiceDto> Choices);
-public sealed record HodProfileChoiceDto(int StudyProgramId, int? RecommendedGroupId, int? SelectedGroupId,
+public sealed record HodProfileChoiceDto(int StudyProgramId, int Course, int? RecommendedGroupId, int? SelectedGroupId,
     bool Reviewed, string? Reason, bool Editable, string? RestrictionReason, IReadOnlyList<int> EligibleGroupIds);
 public sealed class UpdateHodGroupsRequest
 {
@@ -42,4 +42,4 @@ public sealed class UpdateHodGroupsRequest
     public List<HodProfileDecisionRequest>? Decisions { get; set; }
 }
 public sealed record HodProfileDecisionRequest(int StudyProgramId,
-    [property: JsonRequired] int? SelectedGroupId, string? Reason);
+    [property: JsonRequired] int? SelectedGroupId, string? Reason, int Course);

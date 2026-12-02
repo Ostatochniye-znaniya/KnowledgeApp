@@ -25,7 +25,8 @@ public static class GroupTestingPlanner
         IEnumerable<Participation> history,
         IReadOnlyList<PlanningSemester> semesters,
         IReadOnlyCollection<PlanAssignment> existing,
-        IReadOnlySet<int>? skippedSemesters = null)
+        IReadOnlySet<int>? skippedSemesters = null,
+        IReadOnlyDictionary<int, HashSet<int>>? eligibleBySemester = null)
     {
         var groups = groupIds.ToHashSet();
         var cells = new Dictionary<(int, int), PlanCell>();
@@ -67,11 +68,13 @@ public static class GroupTestingPlanner
             }
             fixedChoices.TryGetValue(semester.Id, out var fixedInSemester);
             if (fixedInSemester?.Select(a => a.GroupId).Distinct().Count() > 1)
-                throw new PlanningRuleException($"На семестр {semester.Id} уже назначено несколько групп одного профиля");
+                throw new PlanningRuleException($"На семестр {semester.Id} уже назначено несколько групп одного профиля и курса");
             var choice = fixedInSemester?.FirstOrDefault();
-            var eligible = groups.Where(id => !visited.Contains(id)).ToHashSet();
-            if (groups.Count == 1) eligible = groups.ToHashSet();
-            else if (groups.Count == 2 && previous.Count == 1)
+            var population = eligibleBySemester?.GetValueOrDefault(semester.Id) ?? groups;
+            if (population.IsSubsetOf(visited)) visited.ExceptWith(population);
+            var eligible = population.Where(id => !visited.Contains(id)).ToHashSet();
+            if (population.Count == 1) eligible = population.ToHashSet();
+            else if (population.Count == 2 && previous.Count == 1)
                 eligible.ExceptWith(previous); // Чередование сохраняется и при пропусках семестров.
             else if (previousPosition == semester.Position - 1)
                 eligible.ExceptWith(previous);
@@ -90,6 +93,8 @@ public static class GroupTestingPlanner
                 string? reason = null;
                 if (choice?.Locked == true)
                     reason = "Для назначения уже существуют тестирования";
+                else if (!population.Contains(groupId))
+                    reason = "Курс или форма обучения не подходят для этого семестра";
                 else if (waiting)
                     reason = "Сначала сохраните выбор в предыдущем семестре";
                 else if (forced || choice?.Author == "automatic")
