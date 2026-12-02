@@ -51,8 +51,15 @@ public class MockAuthEndToEndTests : IntegrationTestBase
     [Fact]
     public async Task Me_WithMockRoleCookie_ReturnsThatRole()
     {
-        var me = await GetMe(request => request.Headers.Add("Cookie", "mock_role=hod"));
+        // Свежий клиент без CookieContainer после AuthenticateAs в базовом классе:
+        // иначе jar уже держит mock_role=admin и перебивает заголовок Cookie.
+        using var client = Factory.CreateApiClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "auth/me");
+        request.Headers.Add("Cookie", "mock_role=hod");
+        using var response = await client.SendAsync(request);
 
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var me = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(MockRoleType.HodSlug, me.GetProperty("roleSlug").GetString());
     }
 
