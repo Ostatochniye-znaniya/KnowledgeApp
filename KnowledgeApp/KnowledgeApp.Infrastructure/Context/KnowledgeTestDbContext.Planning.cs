@@ -11,6 +11,16 @@ public partial class KnowledgeTestDbContext
     private static void ConfigureTestingPlanning(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<StudyGroup>().Property(g => g.IsActive).HasColumnName("is_active").HasDefaultValue(true);
+        modelBuilder.Entity<StudyGroup>(entity =>
+        {
+            entity.Property(g => g.StudyForm).HasColumnName("study_form").HasMaxLength(16);
+            entity.Property(g => g.EducationLevel).HasColumnName("education_level").HasMaxLength(16);
+            entity.ToTable("study_groups", table =>
+            {
+                table.HasCheckConstraint("CK_study_groups_study_form", "`study_form` IN ('full_time', 'part_time', 'correspondence')");
+                table.HasCheckConstraint("CK_study_groups_education_level", "`education_level` IN ('bachelor', 'specialist', 'master')");
+            });
+        });
         modelBuilder.Entity<GroupParticipationDecision>(entity =>
         {
             entity.ToTable("group_participation_decisions");
@@ -18,12 +28,13 @@ public partial class KnowledgeTestDbContext
             entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.StudyProgramId).HasColumnName("study_program_id");
             entity.Property(e => e.SemesterId).HasColumnName("semester_id");
+            entity.Property(e => e.Course).HasColumnName("course");
             entity.Property(e => e.RecommendedGroupId).HasColumnName("recommended_group_id");
             entity.Property(e => e.SelectedGroupId).HasColumnName("selected_group_id");
             entity.Property(e => e.Reason).HasColumnName("reason").HasMaxLength(1000);
             entity.Property(e => e.DecidedByUserId).HasColumnName("decided_by_user_id");
             entity.Property(e => e.DecidedAt).HasColumnName("decided_at");
-            entity.HasIndex(e => new { e.StudyProgramId, e.SemesterId }).IsUnique();
+            entity.HasIndex(e => new { e.StudyProgramId, e.SemesterId, e.Course }).IsUnique();
             entity.HasOne<StudyProgram>().WithMany().HasForeignKey(e => e.StudyProgramId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Semester>().WithMany().HasForeignKey(e => e.SemesterId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<StudyGroup>().WithMany().HasForeignKey(e => e.RecommendedGroupId).OnDelete(DeleteBehavior.Restrict);

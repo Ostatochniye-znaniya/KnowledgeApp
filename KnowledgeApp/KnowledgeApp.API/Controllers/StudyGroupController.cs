@@ -23,6 +23,8 @@ public class StudyGroupController : BaseController
             Id = g.Id,
             GroupNumber = g.GroupNumber,
             StudyProgramId = g.StudyProgramId,
+            StudyForm = g.StudyForm,
+            EducationLevel = g.EducationLevel,
             StudentIds = g.Students.Select(s => s.Id).ToList(),
             TestingIds = g.Testings.Select(t => t.Id).ToList()
         });
@@ -42,6 +44,8 @@ public class StudyGroupController : BaseController
             Id = group.Id,
             GroupNumber = group.GroupNumber,
             StudyProgramId = group.StudyProgramId,
+            StudyForm = group.StudyForm,
+            EducationLevel = group.EducationLevel,
             StudentIds = group.Students.Select(s => s.Id).ToList(),
             TestingIds = group.Testings.Select(t => t.Id).ToList()
         };
@@ -55,7 +59,9 @@ public class StudyGroupController : BaseController
         await _studyGroupService.CreateGroupAsync(new StudyGroupModel
         {
             GroupNumber = request.GroupNumber,
-            StudyProgramId = request.StudyProgramId
+            StudyProgramId = request.StudyProgramId,
+            StudyForm = string.IsNullOrEmpty(request.StudyForm) ? null : request.StudyForm,
+            EducationLevel = string.IsNullOrEmpty(request.EducationLevel) ? null : request.EducationLevel
         });
 
         return CreatedAtAction(nameof(GetAll), null);
@@ -70,6 +76,8 @@ public class StudyGroupController : BaseController
 
         group.GroupNumber = request.GroupNumber;
         group.StudyProgramId = request.StudyProgramId;
+        if (!string.IsNullOrEmpty(request.StudyForm)) group.StudyForm = request.StudyForm;
+        if (!string.IsNullOrEmpty(request.EducationLevel)) group.EducationLevel = request.EducationLevel;
 
         await _studyGroupService.UpdateGroupAsync(group);
         return NoContent();

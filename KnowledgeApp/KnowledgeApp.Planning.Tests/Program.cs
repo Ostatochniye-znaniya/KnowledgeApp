@@ -18,6 +18,31 @@ using System.Text.Json;
 
 var semesters = new[] { new PlanningSemester(8, 2026, 2), new(15, 2027, 1), new(31, 2027, 2) };
 var tests = new List<(string Name, Action Run)>();
+
+tests.Add(("Допуск проверяет форму, уровень, курс и семестр", () =>
+{
+    const string fullTime = TestingStudyEligibility.FullTime;
+    const string bachelor = TestingStudyEligibility.Bachelor;
+    const string specialist = TestingStudyEligibility.Specialist;
+    const string master = TestingStudyEligibility.Master;
+    Assert(!TestingStudyEligibility.Allows(fullTime, bachelor, 1, 2));
+    Assert(TestingStudyEligibility.Allows(fullTime, bachelor, 1, 1));
+    Assert(TestingStudyEligibility.Allows(fullTime, bachelor, 3, 2));
+    Assert(!TestingStudyEligibility.Allows(fullTime, bachelor, 4, 1));
+    Assert(!TestingStudyEligibility.Allows(fullTime, specialist, 1, 2));
+    Assert(TestingStudyEligibility.Allows(fullTime, specialist, 1, 1));
+    Assert(TestingStudyEligibility.Allows(fullTime, specialist, 4, 2));
+    Assert(!TestingStudyEligibility.Allows(fullTime, specialist, 5, 1));
+    Assert(TestingStudyEligibility.Allows(fullTime, master, 1, 2));
+    Assert(!TestingStudyEligibility.Allows(fullTime, master, 2, 1));
+    Assert(!TestingStudyEligibility.Allows(TestingStudyEligibility.Correspondence, master, 1, 1));
+    Assert(!TestingStudyEligibility.Allows(TestingStudyEligibility.PartTime, bachelor, 2, 2));
+    Assert(!TestingStudyEligibility.Allows(fullTime, null, 2, 2));
+    Assert(TestingStudyEligibility.CourseAt("241-361", new(1, 2026, 2)) == 3);
+    Assert(TestingStudyEligibility.CourseAt("241-361", new(2, 2027, 1)) == 3);
+    Assert(TestingStudyEligibility.CourseAt("241-361", new(3, 2027, 2)) == 4);
+    Assert(TestingStudyEligibility.CourseAt("Без кода", new(3, 2027, 2)) == null);
+}));
 void Test(string name, Action run) => tests.Add((name, run));
 void Assert(bool condition, string? message = null)
 {
@@ -485,7 +510,7 @@ if (failed == 0 && args.Contains("--contract"))
         calendar.Take(11).Select((s, index) => new TestingSemesterDto(s.Id, s.Year, s.Part,
             index < 8 ? "past" : index == 8 ? "current" : "future")).ToArray(),
         [new TestingStudyProgramDto(7, "Тестовый профиль", "09.03.03", 1, "Факультет",
-            Enumerable.Range(1, 3).Select(id => new TestingGroupDto(id, "26-" + id, null,
+            Enumerable.Range(1, 3).Select(id => new TestingGroupDto(id, "26-" + id, 1,
                 calendar.Take(8).Select(s => new TestingHistoryCellDto(s.Id, null)).ToArray(),
                 semesters.Select(s => {
                     var c = p.Cells[(id, s.Id)];

@@ -32,9 +32,9 @@ public sealed partial class GroupsTestingService
     {
         if (request is null || request.CurrentSemesterId <= 0 || request.Version is null or < 0
             || request.Decisions is null || request.Decisions.Count is 0 or > 1000
-            || request.Decisions.Any(d => d is null || d.StudyProgramId <= 0 || d.SelectedGroupId is <= 0)
-            || request.Decisions.Select(d => d.StudyProgramId).Distinct().Count() != request.Decisions.Count)
-            throw new ArgumentException("Укажите текущий семестр, версию и уникальные решения по профилям.");
+            || request.Decisions.Any(d => d is null || d.StudyProgramId <= 0 || d.Course is < 1 or > 4 || d.SelectedGroupId is <= 0)
+            || request.Decisions.Select(d => (d.StudyProgramId, d.Course)).Distinct().Count() != request.Decisions.Count)
+            throw new ArgumentException("Укажите текущий семестр, версию и уникальные решения по профилям и курсам.");
         var department = await RequireDepartment(ct);
         return await context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
@@ -48,28 +48,30 @@ public sealed partial class GroupsTestingService
 
             foreach (var input in request.Decisions)
             {
-                var program = snapshot.Programs.SingleOrDefault(p => p.Id == input.StudyProgramId);
-                if (program is null || program.DepartmentId != department.Id)
-                    throw new DocumentAccessException("Профиль не относится к вашей кафедре.");
-                var existing = snapshot.Decisions.SingleOrDefault(d => d.StudyProgramId == program.Id);
-                var recommendation = snapshot.Assignments.SingleOrDefault(a => a.SemesterId == snapshot.Current.Id
-                    && snapshot.GroupPrograms[a.GroupId] == program.Id);
+                var key = new CohortKey(input.StudyProgramId, input.Course);
+                var cohort = snapshot.Cohorts.SingleOrDefault(c => c.Key == key);
+                if (cohort is null || cohort.Program.DepartmentId != department.Id)
+                    throw new DocumentAccessException("Профиль и курс недоступны для вашей кафедры.");
+                if (!cohort.Groups.Any(g => MatchesRules(g, snapshot.Semesters[snapshot.Current.Id])))
+                    throw new PlanningRuleException("У профиля и курса нет групп, допущенных к тестированию в текущем семестре.");
+                var existing = snapshot.DecisionFor(key);
+                var recommendation = CurrentRecommendation(snapshot, key);
                 var recommended = existing is not null ? existing.RecommendedGroupId : recommendation?.GroupId;
                 var reason = ReportDocumentService.NormalizeComment(input.Reason);
-                if (input.SelectedGroupId != recommended && reason is null)
+                if (recommended.HasValue && input.SelectedGroupId != recommended && reason is null)
                     throw new ArgumentException("Укажите причину отказа или замены рекомендованной группы.");
                 if (recommendation?.Author == "automatic" && input.SelectedGroupId is not null
                     && input.SelectedGroupId != recommended)
                     throw new PlanningRuleException("Назначение автоподбором можно отменить или восстановить. Выбрать другую группу нельзя.");
-                if (input.SelectedGroupId is int selected && !EligibleGroups(snapshot, program).Contains(selected))
-                    throw new PlanningRuleException("Замена должна быть активной группой того же профиля и соблюдать цикл тестирований.");
-                var startedGroups = snapshot.Tests.Where(t => t.SemesterId == snapshot.Current.Id && t.Started
-                    && snapshot.GroupPrograms[t.GroupId] == program.Id).Select(t => t.GroupId).Distinct().ToArray();
+                if (input.SelectedGroupId is int selected && !EligibleGroups(snapshot, cohort).Contains(selected))
+                    throw new PlanningRuleException("Замена должна подходить для тестирования, относиться к тому же профилю и курсу и соблюдать цикл.");
+                var startedGroups = StartedGroups(snapshot, key);
                 if (startedGroups.Length > 0 && (startedGroups.Length != 1 || input.SelectedGroupId != startedGroups[0]))
                     throw new PlanningRuleException("Для группы уже выбраны дисциплины или начата организация проверки. Заменить её нельзя.");
 
                 var decision = existing ?? new GroupParticipationDecision {
-                    StudyProgramId = program.Id, SemesterId = snapshot.Current.Id, RecommendedGroupId = recommended };
+                    StudyProgramId = key.StudyProgramId, Course = key.Course,
+                    SemesterId = snapshot.Current.Id, RecommendedGroupId = recommended };
                 decision.SelectedGroupId = input.SelectedGroupId;
                 decision.Reason = reason;
                 decision.DecidedAt = clock.GetUtcNow().UtcDateTime;
@@ -86,7 +88,7 @@ public sealed partial class GroupsTestingService
             await context.SaveChangesAsync(ct);
             foreach (var input in request.Decisions)
             {
-                var decision = snapshot.Decisions.Single(d => d.StudyProgramId == input.StudyProgramId);
+                var decision = snapshot.DecisionFor(new(input.StudyProgramId, input.Course))!;
                 await UpdateDisciplineSlots(snapshot, decision, ct);
             }
             await context.SaveChangesAsync(ct);
@@ -97,7 +99,8 @@ public sealed partial class GroupsTestingService
 
     private async Task UpdateDisciplineSlots(Snapshot snapshot, GroupParticipationDecision decision, CancellationToken ct)
     {
-        var groupIds = snapshot.GroupPrograms.Where(p => p.Value == decision.StudyProgramId).Select(p => p.Key).ToArray();
+        var cohort = new CohortKey(decision.StudyProgramId, decision.Course!.Value);
+        var groupIds = snapshot.GroupCohorts.Where(p => p.Value == cohort).Select(p => p.Key).ToArray();
         var testings = await context.Testings.Where(t => t.SemesterId == snapshot.Current.Id && groupIds.Contains(t.GroupId)).ToListAsync(ct);
         // Чужие пустые места можно убрать, заполненные записи защищены проверкой Started выше.
         context.Testings.RemoveRange(testings.Where(t => t.GroupId != decision.SelectedGroupId));
@@ -112,37 +115,48 @@ public sealed partial class GroupsTestingService
                 GroupParticipationDecisionId = decision.Id, RecommendationHistoryId = recommendation?.Id });
     }
 
-    private static int[] EligibleGroups(Snapshot snapshot, StudyProgram program)
+    private static PlanAssignment? CurrentRecommendation(Snapshot snapshot, CohortKey cohort) =>
+        snapshot.Assignments.SingleOrDefault(a => a.SemesterId == snapshot.Current.Id
+            && snapshot.GroupCohorts.GetValueOrDefault(a.GroupId) == cohort
+            && MatchesRules(snapshot.Groups[a.GroupId], snapshot.Semesters[snapshot.Current.Id]));
+
+    private static int[] StartedGroups(Snapshot snapshot, CohortKey cohort) =>
+        snapshot.Tests.Where(t => t.SemesterId == snapshot.Current.Id && t.Started
+            && snapshot.GroupCohorts.GetValueOrDefault(t.GroupId) == cohort).Select(t => t.GroupId).Distinct().ToArray();
+
+    private static int[] EligibleGroups(Snapshot snapshot, Cohort cohort)
     {
-        var active = program.StudyGroups.Where(g => g.IsActive).Select(g => g.Id).ToArray();
-        var history = snapshot.History.Where(h => h.Completed && snapshot.GroupPrograms[h.GroupId] == program.Id)
-            .Select(h => new Participation(h.GroupId, snapshot.Semesters[h.SemesterId].SemesterYear * 2
-                + snapshot.Semesters[h.SemesterId].SemesterPart - 1)).ToArray();
+        var allowed = EligibleBySemester(snapshot, cohort);
+        var active = allowed.Values.SelectMany(groups => groups).Distinct().ToArray();
+        var history = CohortHistory(snapshot, cohort.Key).ToArray();
         var current = new PlanningSemester(snapshot.Current.Id, snapshot.Current.SemesterYear, snapshot.Current.SemesterPart);
-        var automatic = snapshot.Assignments.SingleOrDefault(a => a.SemesterId == current.Id
-            && snapshot.GroupPrograms[a.GroupId] == program.Id && a.Author == "automatic");
-        return active.Where(id => automatic is null || id == automatic.GroupId).Where(id =>
+        var recommendation = CurrentRecommendation(snapshot, cohort.Key);
+        return allowed[current.Id].Where(id => recommendation?.Author != "automatic" || id == recommendation.GroupId).Where(id =>
         {
-            try { GroupTestingPlanner.Calculate(active, history, [current], [new(id, current.Id, "manual")]); return true; }
+            try
+            {
+                GroupTestingPlanner.Calculate(active, history, [current], [new(id, current.Id, "manual")], eligibleBySemester: allowed);
+                return true;
+            }
             catch (PlanningRuleException) { return false; }
         }).ToArray();
     }
 
     private static HodGroupsResponse ToHodResponse(Snapshot snapshot, long version, Department department,
-        Dictionary<int, ProfilePlan> evaluation)
+        Dictionary<CohortKey, ProfilePlan> evaluation)
     {
         var plan = ToResponse(snapshot, version, evaluation, null, null, department.Id);
-        var choices = snapshot.Programs.Where(p => p.DepartmentId == department.Id && p.StudyGroups.Count > 0).Select(p =>
+        var choices = plan.StudyPrograms.Select(p =>
         {
-            var decision = snapshot.Decisions.SingleOrDefault(d => d.StudyProgramId == p.Id);
-            var recommended = decision is not null ? decision.RecommendedGroupId : snapshot.Assignments
-                .Where(a => a.SemesterId == snapshot.Current.Id && snapshot.GroupPrograms[a.GroupId] == p.Id)
-                .Select(a => (int?)a.GroupId).SingleOrDefault();
-            var started = snapshot.Tests.Any(t => t.SemesterId == snapshot.Current.Id && t.Started && snapshot.GroupPrograms[t.GroupId] == p.Id);
+            var key = new CohortKey(p.StudyProgramId, p.Course);
+            var cohort = snapshot.Cohorts.Single(c => c.Key == key);
+            var decision = p.ParticipationDecision;
+            var recommended = decision is not null ? decision.RecommendedGroupId : CurrentRecommendation(snapshot, key)?.GroupId;
+            var started = StartedGroups(snapshot, key).Length > 0;
             var reason = started ? "Для группы уже выбраны дисциплины или начата организация проверки" : null;
-            return new HodProfileChoiceDto(p.Id, recommended,
+            return new HodProfileChoiceDto(p.StudyProgramId, p.Course, recommended,
                 decision is not null ? decision.SelectedGroupId : recommended, decision is not null,
-                decision?.Reason, reason is null, reason, EligibleGroups(snapshot, p));
+                decision?.Reason, reason is null, reason, EligibleGroups(snapshot, cohort));
         }).ToArray();
         return new(department.Id, department.Name, plan, choices);
     }

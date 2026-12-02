@@ -42,8 +42,10 @@ public class GroupDisciplineRepository
     private IQueryable<StudyGroup> SelectedGroups(int semesterId) => _context.StudyGroups.Where(g =>
         _context.GroupParticipationDecisions.Any(d => d.SemesterId == semesterId && d.StudyProgramId == g.StudyProgramId
             && d.SelectedGroupId == g.Id)
-        || (!_context.GroupParticipationDecisions.Any(d => d.SemesterId == semesterId && d.StudyProgramId == g.StudyProgramId)
-            && g.Testings.Any(t => t.SemesterId == semesterId && (t.DisciplineId != null || t.ReportId != null || t.ScheduledDate != null))));
+        || (!_context.GroupParticipationDecisions.Any(d => d.SemesterId == semesterId
+                && d.StudyProgramId == g.StudyProgramId && d.RecommendedGroupId == g.Id)
+            && g.Testings.Any(t => t.SemesterId == semesterId && t.GroupParticipationDecisionId == null
+                && (t.DisciplineId != null || t.ReportId != null || t.ScheduledDate != null))));
 
     public Task<bool> IsSelectedAsync(int groupId, int semesterId) =>
         SelectedGroups(semesterId).AnyAsync(g => g.Id == groupId);
