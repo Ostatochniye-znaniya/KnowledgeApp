@@ -60,13 +60,30 @@ public class KnowledgeAppFactory : WebApplicationFactory<Program>, IAsyncLifetim
         return new KnowledgeTestDbContext(builder.Options);
     }
 
-    /// <summary>Клиент с базовым адресом, включающим PathBase, как за nginx: "Role/GetRoles".</summary>
+    /// <summary>Клиент с PathBase как за nginx. Cookies включены: сервисы читают current_user.</summary>
     public HttpClient CreateApiClient() => CreateApiClient(this);
 
     /// <summary>Клиент к приложению с выключенной MOCK-авторизацией.</summary>
     public HttpClient CreateApiClientWithoutMockAuth() =>
         CreateApiClient(WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services => ReplaceMockAuth(services, enabled: false))));
+
+    /// <summary>
+    /// Логин через auth/me: MOCK пишет signed cookie current_user (FacultyId/DepartmentId).
+    /// Нужен клиентам с HandleCookies = true; провайдер в проде читает только cookie.
+    /// </summary>
+    public static async Task AuthenticateAsAsync(HttpClient client, string role = "admin")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "auth/me");
+        request.Headers.Add("X-Mock-Role", role);
+        using var response = await client.SendAsync(request);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            throw new InvalidOperationException(
+                $"auth/me для роли «{role}» вернул {(int)response.StatusCode}: {body}");
+        }
+    }
 
     /// <summary>Удаляет данные из всех таблиц, кроме истории миграций.</summary>
     public async Task ResetDatabaseAsync()
@@ -121,6 +138,6 @@ public class KnowledgeAppFactory : WebApplicationFactory<Program>, IAsyncLifetim
         factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri($"http://localhost{PathBase}/"),
-            HandleCookies = false
+            HandleCookies = true
         });
 }

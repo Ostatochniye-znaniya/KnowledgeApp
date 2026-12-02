@@ -151,17 +151,11 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
     private S3FileStorage CreateStorage() =>
         new(_minio.CreateOptions(_bucket), NullLogger<S3FileStorage>.Instance);
 
-    /// <summary>
-    /// ScheduleDocument берёт факультет из current_user cookie (TestCurrentUserProvider).
-    /// MOCK выставляет cookie через auth/me — не через Claims.
-    /// </summary>
     private async Task<HttpClient> CreateAuthedClientWithMinio()
     {
+        // Отдельный host с MinIO: базовый Client сюда не подходит, логинимся тем же helper'ом.
         var client = CreateClientWithMinio();
-        using var me = new HttpRequestMessage(HttpMethod.Get, "auth/me");
-        me.Headers.Add("X-Mock-Role", "admin");
-        using var response = await client.SendAsync(me);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await KnowledgeAppFactory.AuthenticateAsAsync(client);
         return client;
     }
 
