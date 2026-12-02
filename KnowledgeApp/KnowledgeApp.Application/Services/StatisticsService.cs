@@ -2,7 +2,6 @@ using System.Security.Claims;
 using KnowledgeApp.Application.DTOs.MockAuth;
 using KnowledgeApp.Application.DTOs.Statistics;
 using KnowledgeApp.Application.Exceptions;
-using KnowledgeApp.Application.Interfaces;
 using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -12,8 +11,6 @@ namespace KnowledgeApp.Application.Services;
 public sealed class StatisticsService
 {
     private readonly KnowledgeTestDbContext _context;
-
-    private readonly ICurrentUserProvider _currentUser;
 
     public StatisticsService(KnowledgeTestDbContext context)
     {
@@ -45,11 +42,12 @@ public sealed class StatisticsService
         int? departmentId,
         CancellationToken cancellationToken)
     {
+        var scope = await ResolveScope(user, cancellationToken);
         ValidateFilter(facultyId, "факультет");
         ValidateFilter(departmentId, "кафедру");
-
-        facultyId = _currentUser.FacultyId;
-        departmentId = _currentUser.DepartmentId;
+        // Organizational claims constrain queries; query parameters can never replace that scope.
+        facultyId = scope.FacultyId ?? facultyId;
+        departmentId = scope.DepartmentId ?? departmentId;
 
         var semester = await ResolveSemester(semesterId, cancellationToken);
         var order = await ResolveOrder(semester.Id, cancellationToken);
@@ -113,14 +111,19 @@ public sealed class StatisticsService
         int? departmentId,
         CancellationToken cancellationToken)
     {
-        departmentId ??= _currentUser.DepartmentId;
+        var scope = await ResolveScope(user, cancellationToken);
         ValidateFilter(departmentId, "кафедру");
+        departmentId ??= scope.DepartmentId;
         if (!departmentId.HasValue)
             throw new DocumentValidationException("Укажите кафедру.");
+        if (scope.DepartmentId.HasValue && departmentId != scope.DepartmentId)
+            throw new DocumentAccessException("Кафедра вне области доступа пользователя.");
 
         var department = await DepartmentsQuery()
             .FirstOrDefaultAsync(d => d.Id == departmentId, cancellationToken)
             ?? throw new DocumentNotFoundException("Кафедра не найдена.");
+        if (scope.FacultyId.HasValue && department.FacultyId != scope.FacultyId)
+            throw new DocumentAccessException("Кафедра вне области доступа пользователя.");
 
         var semester = await ResolveSemester(semesterId, cancellationToken);
         var order = await ResolveOrder(semester.Id, cancellationToken);
@@ -212,41 +215,41 @@ public sealed class StatisticsService
         }
     }
 
-    // private async Task<(int? FacultyId, int? DepartmentId)> ResolveScope(ClaimsPrincipal user, CancellationToken ct)
-    // {
-    //     if (user.Identity?.IsAuthenticated != true)
-    //         throw new DocumentAccessException("Не определён текущий пользователь.");
-    //     if (HasRole(user, MockRoleType.Admin, MockRoleType.AdminRu, MockRoleType.Lpr, MockRoleType.LprRu, "ЛПР"))
-    //         return (null, null);
+    private async Task<(int? FacultyId, int? DepartmentId)> ResolveScope(ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (user.Identity?.IsAuthenticated != true)
+            throw new DocumentAccessException("Не определён текущий пользователь.");
+        if (HasRole(user, MockRoleType.Admin, MockRoleType.AdminRu, MockRoleType.Lpr, MockRoleType.LprRu, "ЛПР"))
+            return (null, null);
 
-    //     if (HasRole(user, MockRoleType.Rod, MockRoleType.RodRu, "Dean", "Декан"))
-    //     {
-    //         var facultyId = ReadScopeId(user, "faculty_id", "Не определён факультет пользователя.");
-    //         if (!await _context.Faculties.AnyAsync(f => f.Id == facultyId, ct))
-    //             throw new DocumentAccessException("Факультет пользователя не найден.");
-    //         return (facultyId, null);
-    //     }
+        if (HasRole(user, MockRoleType.Rod, MockRoleType.RodRu, "Dean", "Декан"))
+        {
+            var facultyId = ReadScopeId(user, "faculty_id", "Не определён факультет пользователя.");
+            if (!await _context.Faculties.AnyAsync(f => f.Id == facultyId, ct))
+                throw new DocumentAccessException("Факультет пользователя не найден.");
+            return (facultyId, null);
+        }
 
-    //     if (HasRole(user, MockRoleType.Hod, MockRoleType.HodRu, "Заведующий кафедрой",
-    //             MockRoleType.DepartmentResponsible, MockRoleType.DepartmentResponsibleSlug,
-    //             MockRoleType.DepartmentResponsibleRu, MockRoleType.Teacher, MockRoleType.TeacherRu))
-    //     {
-    //         var departmentId = ReadScopeId(user, "department_id", "Не определена кафедра пользователя.");
-    //         var department = await _context.Departments.AsNoTracking()
-    //             .Where(d => d.Id == departmentId).Select(d => new { d.FacultyId }).SingleOrDefaultAsync(ct)
-    //             ?? throw new DocumentAccessException("Кафедра пользователя не найдена.");
-    //         return (department.FacultyId, departmentId);
-    //     }
+        if (HasRole(user, MockRoleType.Hod, MockRoleType.HodRu, "Заведующий кафедрой",
+                MockRoleType.DepartmentResponsible, MockRoleType.DepartmentResponsibleSlug,
+                MockRoleType.DepartmentResponsibleRu, MockRoleType.Teacher, MockRoleType.TeacherRu))
+        {
+            var departmentId = ReadScopeId(user, "department_id", "Не определена кафедра пользователя.");
+            var department = await _context.Departments.AsNoTracking()
+                .Where(d => d.Id == departmentId).Select(d => new { d.FacultyId }).SingleOrDefaultAsync(ct)
+                ?? throw new DocumentAccessException("Кафедра пользователя не найдена.");
+            return (department.FacultyId, departmentId);
+        }
 
-    //     throw new DocumentAccessException("Роль пользователя не имеет доступа к статистике.");
-    // }
+        throw new DocumentAccessException("Роль пользователя не имеет доступа к статистике.");
+    }
 
-    // private static bool HasRole(ClaimsPrincipal user, params string[] roles) => user.Claims.Any(c =>
-    //     c.Type == ClaimTypes.Role && roles.Contains(c.Value, StringComparer.OrdinalIgnoreCase));
+    private static bool HasRole(ClaimsPrincipal user, params string[] roles) => user.Claims.Any(c =>
+        c.Type == ClaimTypes.Role && roles.Contains(c.Value, StringComparer.OrdinalIgnoreCase));
 
-    // private static int ReadScopeId(ClaimsPrincipal user, string claim, string message) =>
-    //     int.TryParse(user.FindFirst(claim)?.Value, out var id) && id > 0
-    //         ? id : throw new DocumentAccessException(message);
+    private static int ReadScopeId(ClaimsPrincipal user, string claim, string message) =>
+        int.TryParse(user.FindFirst(claim)?.Value, out var id) && id > 0
+            ? id : throw new DocumentAccessException(message);
 
     private static void ValidateFilter(int? id, string name)
     {
