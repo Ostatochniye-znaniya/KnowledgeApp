@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using KnowledgeApp.Application.Interfaces;
@@ -18,25 +17,18 @@ public class TestCurrentUserProvider : ICurrentUserProvider
 
     public TestCurrentUserProvider(IHttpContextAccessor accessor, IDataProtectionProvider protection)
     {
-        var context = accessor.HttpContext;
-        if (context is null) return;
-
-        var fromCookie = ReadCookie(context, protection);
-        if (fromCookie is not null)
+        var value = accessor.HttpContext?.Request.Cookies[CookieName];
+        if (string.IsNullOrWhiteSpace(value)) return;
+        try
         {
-            UserId = Positive(fromCookie.UserId);
-            FacultyId = Positive(fromCookie.FacultyId);
-            DepartmentId = Positive(fromCookie.DepartmentId);
-            return;
+            var json = protection.CreateProtector(Purpose).ToTimeLimitedDataProtector().Unprotect(value);
+            var user = JsonSerializer.Deserialize<UserData>(json);
+            UserId = Positive(user?.UserId);
+            FacultyId = Positive(user?.FacultyId);
+            DepartmentId = Positive(user?.DepartmentId);
         }
-
-        // Cookie ещё нет (MOCK без /auth/me, тесты без cookies) — берём org-контекст из claims.
-        var user = context.User;
-        if (user?.Identity?.IsAuthenticated != true) return;
-
-        UserId = ReadClaim(user, "user_id") ?? ReadClaim(user, ClaimTypes.NameIdentifier);
-        FacultyId = ReadClaim(user, "faculty_id");
-        DepartmentId = ReadClaim(user, "department_id");
+        catch (CryptographicException) { }
+        catch (JsonException) { }
     }
 
     public static void WriteCookie(HttpContext context, IDataProtectionProvider protection, UserData user)
@@ -49,28 +41,6 @@ public class TestCurrentUserProvider : ICurrentUserProvider
             Path = "/", MaxAge = TimeSpan.FromDays(7)
         });
     }
-
-    private static UserData? ReadCookie(HttpContext context, IDataProtectionProvider protection)
-    {
-        var value = context.Request.Cookies[CookieName];
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        try
-        {
-            var json = protection.CreateProtector(Purpose).ToTimeLimitedDataProtector().Unprotect(value);
-            return JsonSerializer.Deserialize<UserData>(json);
-        }
-        catch (CryptographicException)
-        {
-            return null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static int? ReadClaim(ClaimsPrincipal user, string type) =>
-        Positive(int.TryParse(user.FindFirstValue(type), out var value) ? value : null);
 
     private static int? Positive(int? value) => value > 0 ? value : null;
 }
