@@ -39,7 +39,6 @@ public class StudyGroupRepository
             Id = studyGroupModel.Id,
             GroupNumber = studyGroupModel.GroupNumber,
             StudyProgramId = studyGroupModel.StudyProgramId,
-            StudyForm = studyGroupModel.StudyForm,
             EducationLevel = studyGroupModel.EducationLevel,
         };
 

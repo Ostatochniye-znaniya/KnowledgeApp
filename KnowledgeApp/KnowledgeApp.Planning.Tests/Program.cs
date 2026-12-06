@@ -19,25 +19,23 @@ using System.Text.Json;
 var semesters = new[] { new PlanningSemester(8, 2026, 2), new(15, 2027, 1), new(31, 2027, 2) };
 var tests = new List<(string Name, Action Run)>();
 
-tests.Add(("Допуск проверяет форму, уровень, курс и семестр", () =>
+tests.Add(("Допуск проверяет уровень образования, курс и семестр", () =>
 {
-    const string fullTime = TestingStudyEligibility.FullTime;
     const string bachelor = TestingStudyEligibility.Bachelor;
     const string specialist = TestingStudyEligibility.Specialist;
     const string master = TestingStudyEligibility.Master;
-    Assert(!TestingStudyEligibility.Allows(fullTime, bachelor, 1, 2));
-    Assert(TestingStudyEligibility.Allows(fullTime, bachelor, 1, 1));
-    Assert(TestingStudyEligibility.Allows(fullTime, bachelor, 3, 2));
-    Assert(!TestingStudyEligibility.Allows(fullTime, bachelor, 4, 1));
-    Assert(!TestingStudyEligibility.Allows(fullTime, specialist, 1, 2));
-    Assert(TestingStudyEligibility.Allows(fullTime, specialist, 1, 1));
-    Assert(TestingStudyEligibility.Allows(fullTime, specialist, 4, 2));
-    Assert(!TestingStudyEligibility.Allows(fullTime, specialist, 5, 1));
-    Assert(TestingStudyEligibility.Allows(fullTime, master, 1, 2));
-    Assert(!TestingStudyEligibility.Allows(fullTime, master, 2, 1));
-    Assert(!TestingStudyEligibility.Allows(TestingStudyEligibility.Correspondence, master, 1, 1));
-    Assert(!TestingStudyEligibility.Allows(TestingStudyEligibility.PartTime, bachelor, 2, 2));
-    Assert(!TestingStudyEligibility.Allows(fullTime, null, 2, 2));
+    Assert(!TestingStudyEligibility.Allows(bachelor, 1, 2));
+    Assert(TestingStudyEligibility.Allows(bachelor, 1, 1));
+    Assert(TestingStudyEligibility.Allows(bachelor, 3, 2));
+    Assert(!TestingStudyEligibility.Allows(bachelor, 4, 1));
+    Assert(!TestingStudyEligibility.Allows(specialist, 1, 2));
+    Assert(TestingStudyEligibility.Allows(specialist, 1, 1));
+    Assert(TestingStudyEligibility.Allows(specialist, 4, 2));
+    Assert(!TestingStudyEligibility.Allows(specialist, 5, 1));
+    Assert(TestingStudyEligibility.Allows(master, 1, 2));
+    Assert(TestingStudyEligibility.Allows(master, 1, 1));
+    Assert(!TestingStudyEligibility.Allows(master, 2, 1));
+    Assert(!TestingStudyEligibility.Allows(null, 2, 2));
     Assert(TestingStudyEligibility.CourseAt("241-361", new(1, 2026, 2)) == 3);
     Assert(TestingStudyEligibility.CourseAt("241-361", new(2, 2027, 1)) == 3);
     Assert(TestingStudyEligibility.CourseAt("241-361", new(3, 2027, 2)) == 4);

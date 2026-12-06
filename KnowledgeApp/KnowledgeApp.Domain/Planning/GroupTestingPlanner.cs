@@ -94,7 +94,7 @@ public static class GroupTestingPlanner
                 if (choice?.Locked == true)
                     reason = "Для назначения уже существуют тестирования";
                 else if (!population.Contains(groupId))
-                    reason = "Курс или форма обучения не подходят для этого семестра";
+                    reason = "Уровень образования или курс не подходят для этого семестра";
                 else if (waiting)
                     reason = "Сначала сохраните выбор в предыдущем семестре";
                 else if (forced || choice?.Author == "automatic")
