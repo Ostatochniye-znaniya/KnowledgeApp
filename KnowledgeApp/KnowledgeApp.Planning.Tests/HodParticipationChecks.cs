@@ -37,7 +37,15 @@ internal static class HodParticipationChecks
                     FROM study_groups g JOIN semesters s ON s.semester_year = 2026 AND s.semester_part = 2
                     WHERE g.group_number = '251-987';
                     """);
+                await db.GetService<IMigrator>().MigrateAsync("20261202125303_AddGroupTestingEligibilityAndCourses");
+                await db.Database.ExecuteSqlRawAsync("""
+                    UPDATE study_groups SET education_level = 'bachelor', study_form = 'full_time'
+                    WHERE group_number = '251-987';
+                    """);
                 await db.Database.MigrateAsync();
+                Check(await db.StudyGroups.AnyAsync(g => g.GroupNumber == "251-987"
+                    && g.EducationLevel == TestingStudyEligibility.Bachelor),
+                    "Удаление формы обучения сохраняет уровень существующей группы");
                 Check(await db.GroupParticipationDecisions.AnyAsync(d => d.Course == 2),
                     "Миграция переносит прежнее решение на курс выбранной группы");
                 await db.GroupParticipationDecisions.ExecuteDeleteAsync();
@@ -49,7 +57,7 @@ internal static class HodParticipationChecks
                     Name = name, Department = owner, CypherOfTheDirection = "09.03.03",
                     StudyGroups = Enumerable.Range(1, count).Select(i => new StudyGroup
                     {
-                        GroupNumber = "241-" + i.ToString("000"), StudyForm = TestingStudyEligibility.FullTime,
+                        GroupNumber = "241-" + i.ToString("000"),
                         EducationLevel = TestingStudyEligibility.Specialist
                     }).ToList() };
                 var profile = Profile("Три активные и архивная", department, 4);
@@ -202,9 +210,9 @@ internal static class HodParticipationChecks
                 Check(hod.Plan!.Version > oldVersion, "Изменение дисциплин обновляет общую версию плана");
                 Check(await db.Testings.AnyAsync(t => t.GroupId == groups[2].Id && t.DisciplineId == discipline.Id), "Заблокированная замена не теряет дисциплины");
 
-                StudyGroup Bachelor(string number, string? form = TestingStudyEligibility.FullTime) => new()
+                StudyGroup Bachelor(string number) => new()
                 {
-                    GroupNumber = number, StudyForm = form, EducationLevel = TestingStudyEligibility.Bachelor
+                    GroupNumber = number, EducationLevel = TestingStudyEligibility.Bachelor
                 };
                 var secondA = Bachelor("251-701");
                 var secondB = Bachelor("251-702");
@@ -212,12 +220,11 @@ internal static class HodParticipationChecks
                 var thirdB = Bachelor("241-702");
                 var first = Bachelor("261-701");
                 var fourth = Bachelor("231-701");
-                var evening = Bachelor("251-703", TestingStudyEligibility.PartTime);
-                var unknown = Bachelor("251-704", null);
+                var unknown = new StudyGroup { GroupNumber = "251-704" };
                 var mixedCourses = new StudyProgram
                 {
                     Name = "Несколько курсов", DepartmentId = department.Id,
-                    StudyGroups = [secondA, secondB, thirdA, thirdB, first, fourth, evening, unknown]
+                    StudyGroups = [secondA, secondB, thirdA, thirdB, first, fourth, unknown]
                 };
                 db.StudyPrograms.Add(mixedCourses);
                 await db.SaveChangesAsync();
@@ -226,7 +233,7 @@ internal static class HodParticipationChecks
                 var buckets = plan.StudyPrograms.Where(p => p.StudyProgramId == mixedCourses.Id).ToDictionary(p => p.Course);
                 Check(buckets.Keys.Order().SequenceEqual(new[] { 1, 2, 3 })
                     && buckets[2].Groups.Select(g => g.GroupId).Order().SequenceEqual(new[] { secondA.Id, secondB.Id }.Order()),
-                    "ЛПР видит курсы отдельно и не видит четвёртый курс бакалавриата и неподходящие формы");
+                    "ЛПР видит курсы отдельно, исключая четвёртый курс бакалавриата и группы без уровня образования");
                 var firstCells = buckets[1].Groups.Single().PlannedTestings;
                 Check(!firstCells.Single(c => c.SemesterId == current.Id).Editable
                     && !firstCells.Single(c => c.SemesterId == current.Id).Planned,
@@ -237,7 +244,7 @@ internal static class HodParticipationChecks
                 Task<GroupsTestingResponse> Choose(params GroupsTestingChange[] changes) => planning.Update(new UpdateGroupsTestingRequest
                     { CurrentSemesterId = current.Id, Version = plan.Version, Changes = changes.ToList() }, default);
                 await Reject<PlanningRuleException>(() => Choose(new GroupsTestingChange(first.Id, current.Id, true)));
-                await Reject<PlanningRuleException>(() => Choose(new GroupsTestingChange(evening.Id, current.Id, true)));
+                await Reject<PlanningRuleException>(() => Choose(new GroupsTestingChange(unknown.Id, current.Id, true)));
                 await Reject<PlanningRuleException>(() => Choose(new(secondA.Id, current.Id, true), new(secondB.Id, current.Id, true)));
                 plan = await Choose(new(secondA.Id, current.Id, true), new(thirdA.Id, current.Id, true));
 

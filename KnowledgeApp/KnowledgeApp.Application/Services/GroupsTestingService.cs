@@ -122,7 +122,7 @@ public sealed partial class GroupsTestingService(
     }
 
     private static bool MatchesRules(StudyGroup group, Semester semester) =>
-        TestingStudyEligibility.Allows(group.StudyForm, group.EducationLevel,
+        TestingStudyEligibility.Allows(group.EducationLevel,
             TestingStudyEligibility.CourseAt(group.GroupNumber, new(semester.Id, semester.SemesterYear, semester.SemesterPart)),
             semester.SemesterPart);
 
@@ -164,8 +164,7 @@ public sealed partial class GroupsTestingService(
     {
         var result = evaluation.Values.SelectMany(p => p.Assignments).ToDictionary(a => (a.GroupId, a.SemesterId));
         // Пока справочник дополняют, сохраняем прежние рекомендации для неклассифицированных групп.
-        foreach (var original in snapshot.Assignments.Where(a => snapshot.Groups[a.GroupId].StudyForm is null
-            || snapshot.Groups[a.GroupId].EducationLevel is null))
+        foreach (var original in snapshot.Assignments.Where(a => snapshot.Groups[a.GroupId].EducationLevel is null))
             result.TryAdd((original.GroupId, original.SemesterId), original);
         // Архивирование после выпуска рекомендаций не стирает исходную строку текущего семестра.
         // HOD сможет отказаться от неё и указать замену, сохранив объяснение.
@@ -312,7 +311,7 @@ public sealed partial class GroupsTestingService(
                     snapshot.Window.Where(s => s.Period != "past").Select(s =>
                     {
                         if (!MatchesRules(g, snapshot.Semesters[s.Id]))
-                            return new PlannedTestingCellDto(s.Id, false, null, false, "Курс или форма обучения не подходят для этого семестра");
+                            return new PlannedTestingCellDto(s.Id, false, null, false, "Уровень образования или курс не подходят для этого семестра");
                         stored.TryGetValue((g.Id, s.Id), out var actual);
                         var cell = evaluation[cohort.Key].Cells.GetValueOrDefault((g.Id, s.Id))
                             ?? new PlanCell(false, null, false, "Группа в архиве");

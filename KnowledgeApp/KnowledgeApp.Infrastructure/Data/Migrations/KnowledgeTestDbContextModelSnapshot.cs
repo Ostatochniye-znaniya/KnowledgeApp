@@ -854,11 +854,6 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("is_active");
 
-                    b.Property<string>("StudyForm")
-                        .HasMaxLength(16)
-                        .HasColumnType("varchar(16)")
-                        .HasColumnName("study_form");
-
                     b.Property<int>("StudyProgramId")
                         .HasColumnType("int")
                         .HasColumnName("study_program_id");
@@ -871,8 +866,6 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                     b.ToTable("study_groups", null, t =>
                         {
                             t.HasCheckConstraint("CK_study_groups_education_level", "`education_level` IN ('bachelor', 'specialist', 'master')");
-
-                            t.HasCheckConstraint("CK_study_groups_study_form", "`study_form` IN ('full_time', 'part_time', 'correspondence')");
                         });
                 });
 

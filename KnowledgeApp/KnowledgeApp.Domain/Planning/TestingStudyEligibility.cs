@@ -4,9 +4,6 @@ namespace KnowledgeApp.Domain.Planning;
 
 public static partial class TestingStudyEligibility
 {
-    public const string FullTime = "full_time";
-    public const string PartTime = "part_time"; // Очно-заочная
-    public const string Correspondence = "correspondence";
     public const string Bachelor = "bachelor";
     public const string Specialist = "specialist";
     public const string Master = "master";
@@ -21,9 +18,8 @@ public static partial class TestingStudyEligibility
         return course > 0 ? course : null;
     }
 
-    public static bool Allows(string? studyForm, string? educationLevel, int? course, int semesterPart)
+    public static bool Allows(string? educationLevel, int? course, int semesterPart)
     {
-        if (studyForm != FullTime) return false;
         return educationLevel switch
         {
             Bachelor => course is >= 2 and <= 3 || course == 1 && semesterPart == 1,

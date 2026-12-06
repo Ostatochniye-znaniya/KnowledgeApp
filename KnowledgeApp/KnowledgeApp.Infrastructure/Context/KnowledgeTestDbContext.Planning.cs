@@ -13,13 +13,9 @@ public partial class KnowledgeTestDbContext
         modelBuilder.Entity<StudyGroup>().Property(g => g.IsActive).HasColumnName("is_active").HasDefaultValue(true);
         modelBuilder.Entity<StudyGroup>(entity =>
         {
-            entity.Property(g => g.StudyForm).HasColumnName("study_form").HasMaxLength(16);
             entity.Property(g => g.EducationLevel).HasColumnName("education_level").HasMaxLength(16);
-            entity.ToTable("study_groups", table =>
-            {
-                table.HasCheckConstraint("CK_study_groups_study_form", "`study_form` IN ('full_time', 'part_time', 'correspondence')");
-                table.HasCheckConstraint("CK_study_groups_education_level", "`education_level` IN ('bachelor', 'specialist', 'master')");
-            });
+            entity.ToTable("study_groups", table => table.HasCheckConstraint(
+                "CK_study_groups_education_level", "`education_level` IN ('bachelor', 'specialist', 'master')"));
         });
         modelBuilder.Entity<GroupParticipationDecision>(entity =>
         {
