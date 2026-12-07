@@ -1,11 +1,10 @@
 using KnowledgeApp.Application.DTOs.Statistics;
 using KnowledgeApp.Application.Services;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace KnowledgeApp.API.Controllers;
 
-[Authorize]
+// No [Authorize]: identity/scope come from ICurrentUserProvider like other controllers.
 public sealed class StatisticsController : DocumentControllerBase
 {
     private readonly StatisticsService _statisticsService;
@@ -27,7 +26,7 @@ public sealed class StatisticsController : DocumentControllerBase
         [FromQuery] int? facultyId,
         [FromQuery] int? departmentId,
         CancellationToken cancellationToken) => Execute(async () =>
-        Results.Json(await _statisticsService.GetSummary(User, semesterId, facultyId, departmentId, cancellationToken)));
+        Results.Json(await _statisticsService.GetSummary(semesterId, facultyId, departmentId, cancellationToken)));
 
     [HttpGet]
     [ProducesResponseType(typeof(DepartmentStatisticsDetailsDto), StatusCodes.Status200OK)]
@@ -35,5 +34,5 @@ public sealed class StatisticsController : DocumentControllerBase
         [FromQuery] int? semesterId,
         [FromQuery] int? departmentId,
         CancellationToken cancellationToken) => Execute(async () =>
-        Results.Json(await _statisticsService.GetDepartmentDetails(User, semesterId, departmentId, cancellationToken)));
+        Results.Json(await _statisticsService.GetDepartmentDetails(semesterId, departmentId, cancellationToken)));
 }
