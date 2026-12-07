@@ -20,6 +20,13 @@ public sealed class StatisticsController : DocumentControllerBase
         Results.Json(await _statisticsService.GetFilters(cancellationToken)));
 
     [HttpGet]
+    [ProducesResponseType(typeof(ReportSubmissionProgressDto), StatusCodes.Status200OK)]
+    public Task<IResult> GetReportProgress(
+        [FromQuery] int? semesterId,
+        CancellationToken cancellationToken) => Execute(async () =>
+        Results.Json(await _statisticsService.GetReportProgress(semesterId, cancellationToken)));
+
+    [HttpGet]
     [ProducesResponseType(typeof(StatisticsSummaryDto), StatusCodes.Status200OK)]
     public Task<IResult> GetSummary(
         [FromQuery] int? semesterId,

@@ -5,8 +5,56 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace KnowledgeApp.API.Controllers;
 
-public sealed class LprReportsController(ReportDocumentService service) : DocumentControllerBase
+public sealed class LprReportsController(
+    ReportDocumentService service,
+    AnalyticalReportService analyticalReportService) : DocumentControllerBase
 {
+    [HttpGet("~/LprReports/GetAnalyticalReportFilters")]
+    public Task<IResult> GetAnalyticalReportFilters(
+        CancellationToken cancellationToken) =>
+        Execute(async () =>
+        {
+            Response.Headers.CacheControl = "no-store";
+            return Results.Json(await analyticalReportService.GetFilterOptions(cancellationToken));
+        });
+
+    [HttpGet("~/LprReports/GetAnalyticalReports")]
+    public Task<IResult> GetAnalyticalReports(
+        [FromQuery] int? semesterId,
+        CancellationToken cancellationToken) =>
+        Execute(async () =>
+        {
+            Response.Headers.CacheControl = "no-store";
+            return Results.Json(await analyticalReportService.GetReports(semesterId, cancellationToken));
+        });
+
+    [HttpPost("~/LprReports/CreateAnalyticalReport")]
+    public Task<IResult> CreateAnalyticalReport(
+        [FromBody] CreateAnalyticalReportRequest request,
+        CancellationToken cancellationToken) =>
+        Execute(async () => Results.Json(await analyticalReportService.CreateReport(
+            request.SemesterId, cancellationToken)));
+
+    [HttpPost("~/LprReports/ImportHistoricalSourcePdf")]
+    [RequestSizeLimit(UploadRequestLimit)]
+    [RequestFormLimits(MultipartBodyLengthLimit = UploadRequestLimit)]
+    public Task<IResult> ImportHistoricalSourcePdf(
+        [FromForm] IFormFile? file,
+        CancellationToken cancellationToken) =>
+        Execute(async () =>
+        {
+            if (file is null)
+                return Results.BadRequest(new { error = "Файл не передан." });
+
+            await using var stream = file.OpenReadStream();
+            return Results.Json(await analyticalReportService.ImportHistoricalSourcePdf(
+                stream, file.Length, cancellationToken));
+        });
+
+    [HttpGet("~/LprReports/DownloadAnalyticalReport/{id:int}")]
+    public Task<IResult> DownloadAnalyticalReport(int id, CancellationToken cancellationToken) =>
+        Execute(async () => DocumentFile(await analyticalReportService.OpenFile(id, cancellationToken)));
+
     [HttpGet("~/LprReports/GetReports")]
     public Task<IResult> GetReports([FromQuery] int? facultyId, [FromQuery] int? departmentId,
         [FromQuery] string? academicYear, [FromQuery] string? status, CancellationToken cancellationToken) =>

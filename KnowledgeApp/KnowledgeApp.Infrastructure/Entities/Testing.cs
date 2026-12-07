@@ -51,4 +51,7 @@ public partial class Testing
     public virtual StudyGroup? Group { get; set; }
 
     public virtual Report? Report { get; set; }
+
+    public virtual ICollection<TestingStudentResult> StudentResults { get; set; } =
+        new List<TestingStudentResult>();
 }

@@ -18,6 +18,7 @@ public class ReportDocumentModel
     public int? YearPart { get; set; }
     public string? FileKey { get; set; }
     public string? FileName { get; set; }
+    public string? AssessmentType { get; set; }
     public DateTime? UploadedAt { get; set; }
     public DocumentStatus? Status { get; set; }
     public string? ReviewComment { get; set; }

@@ -24,6 +24,61 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
             MySqlModelBuilderExtensions.HasCharSet(modelBuilder, "utf8mb4");
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
 
+            modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.AnalyticalReportDocument", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AggregateDataJson")
+                        .HasColumnType("longtext")
+                        .HasColumnName("aggregate_data_json");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at");
+
+                    b.Property<int?>("FacultyId")
+                        .HasColumnType("int")
+                        .HasColumnName("faculty_id");
+
+                    b.Property<string>("FileKey")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("varchar(1024)")
+                        .HasColumnName("file_key");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)")
+                        .HasColumnName("file_name");
+
+                    b.Property<int>("GroupCount")
+                        .HasColumnType("int")
+                        .HasColumnName("group_count");
+
+                    b.Property<int>("SemesterId")
+                        .HasColumnType("int")
+                        .HasColumnName("semester_id");
+
+                    b.Property<int>("StudentCount")
+                        .HasColumnType("int")
+                        .HasColumnName("student_count");
+
+                    b.HasKey("Id")
+                        .HasName("PRIMARY");
+
+                    b.HasIndex("SemesterId");
+
+                    b.HasIndex(new[] { "FacultyId", "SemesterId", "CreatedAt" }, "ix_analytical_report_documents_scope_created");
+
+                    b.ToTable("analytical_report_documents", (string)null);
+                });
+
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.AuditLogEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -573,6 +628,11 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                         .HasColumnType("tinyint(1)")
                         .HasColumnName("all_done");
 
+                    b.Property<string>("AssessmentType")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("assessment_type");
+
                     b.Property<int?>("DisciplineId")
                         .HasColumnType("int")
                         .HasColumnName("discipline_id");
@@ -642,6 +702,34 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                     b.HasIndex(new[] { "TeacherId" }, "teacher_id");
 
                     b.ToTable("reports", (string)null);
+                });
+
+            modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.ReportAssessmentResult", b =>
+                {
+                    b.Property<int>("ReportId")
+                        .HasColumnType("int")
+                        .HasColumnName("report_id");
+
+                    b.Property<int>("StudentNumber")
+                        .HasColumnType("int")
+                        .HasColumnName("student_number");
+
+                    b.Property<string>("AssessmentValue")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("assessment_value");
+
+                    b.Property<string>("StudentName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)")
+                        .HasColumnName("student_name");
+
+                    b.HasKey("ReportId", "StudentNumber")
+                        .HasName("PRIMARY");
+
+                    b.ToTable("report_assessment_results", (string)null);
                 });
 
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.Role", b =>
@@ -1236,6 +1324,44 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.TestingStudentResult", b =>
+                {
+                    b.Property<int>("TestingId")
+                        .HasColumnType("int")
+                        .HasColumnName("testing_id");
+
+                    b.Property<int>("StudentNumber")
+                        .HasColumnType("int")
+                        .HasColumnName("student_number");
+
+                    b.Property<string>("ResultValue")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("result_value");
+
+                    b.Property<DateTime>("RetrievedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("retrieved_at");
+
+                    b.Property<string>("SourceSystem")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("source_system");
+
+                    b.Property<string>("StudentName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)")
+                        .HasColumnName("student_name");
+
+                    b.HasKey("TestingId", "StudentNumber")
+                        .HasName("PRIMARY");
+
+                    b.ToTable("testing_student_results", (string)null);
+                });
+
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.TestingTeacherApproval", b =>
                 {
                     b.Property<int>("TestingId")
@@ -1472,6 +1598,22 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                     b.ToTable("workflow_notifications", (string)null);
                 });
 
+            modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.AnalyticalReportDocument", b =>
+                {
+                    b.HasOne("KnowledgeApp.Infrastructure.Entities.Faculty", null)
+                        .WithMany()
+                        .HasForeignKey("FacultyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("analytical_report_documents_faculty_fk");
+
+                    b.HasOne("KnowledgeApp.Infrastructure.Entities.Semester", null)
+                        .WithMany()
+                        .HasForeignKey("SemesterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("analytical_report_documents_semester_fk");
+                });
+
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.Department", b =>
                 {
                     b.HasOne("KnowledgeApp.Infrastructure.Entities.Faculty", "Faculty")
@@ -1629,6 +1771,18 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                     b.Navigation("Discipline");
 
                     b.Navigation("Teacher");
+                });
+
+            modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.ReportAssessmentResult", b =>
+                {
+                    b.HasOne("KnowledgeApp.Infrastructure.Entities.Report", "Report")
+                        .WithMany("AssessmentResults")
+                        .HasForeignKey("ReportId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("report_assessment_results_report_fk");
+
+                    b.Navigation("Report");
                 });
 
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.ScheduleDocument", b =>
@@ -1792,6 +1946,18 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.TestingStudentResult", b =>
+                {
+                    b.HasOne("KnowledgeApp.Infrastructure.Entities.Testing", "Testing")
+                        .WithMany("StudentResults")
+                        .HasForeignKey("TestingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("testing_student_results_testing_fk");
+
+                    b.Navigation("Testing");
+                });
+
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.TestingTeacherApproval", b =>
                 {
                     b.HasOne("KnowledgeApp.Infrastructure.Entities.User", null)
@@ -1910,6 +2076,8 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
 
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.Report", b =>
                 {
+                    b.Navigation("AssessmentResults");
+
                     b.Navigation("Testings");
                 });
 
@@ -1935,6 +2103,11 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                     b.Navigation("StudyGroups");
 
                     b.Navigation("StudyProgramDisciplines");
+                });
+
+            modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.Testing", b =>
+                {
+                    b.Navigation("StudentResults");
                 });
 
             modelBuilder.Entity("KnowledgeApp.Infrastructure.Entities.User", b =>

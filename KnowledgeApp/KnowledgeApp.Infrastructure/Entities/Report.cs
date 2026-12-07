@@ -16,6 +16,8 @@ public partial class Report
 
     public string? ResultOfAttestation { get; set; }
 
+    public string? AssessmentType { get; set; }
+
     public bool? DoneInPaperForm { get; set; }
 
     public bool? DoneInElectronicForm { get; set; }
@@ -39,4 +41,7 @@ public partial class Report
     public virtual User? Teacher { get; set; }
 
     public virtual ICollection<Testing> Testings { get; set; } = new List<Testing>();
+
+    public virtual ICollection<ReportAssessmentResult> AssessmentResults { get; set; } =
+        new List<ReportAssessmentResult>();
 }

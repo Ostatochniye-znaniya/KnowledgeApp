@@ -81,6 +81,7 @@ nunit-*.xml
 *.swo.env
 Deploy/.env
 .env
+.ssh-tunnel-password
 
 # Результаты тестов и отчёты покрытия
 TestResults/

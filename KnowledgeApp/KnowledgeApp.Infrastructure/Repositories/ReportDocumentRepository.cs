@@ -56,35 +56,76 @@ public class ReportDocumentRepository
                 dt.ResponsibleTeacherId == teacherId),
             cancellationToken);
 
-    public async Task<(bool Replaced, string? PreviousKey)> AttachFile(int reportId, string fileKey, string fileName, DateTime uploadedAt)
+    public async Task<(bool Replaced, string? PreviousKey)> AttachFile(
+        int reportId,
+        string fileKey,
+        string fileName,
+        DateTime uploadedAt,
+        IReadOnlyList<InterimAssessmentResultModel> assessmentResults,
+        string? assessmentType,
+        CancellationToken cancellationToken)
     {
-        var current = await _context.Reports.AsNoTracking()
-            .Where(r => r.Id == reportId)
-            .Select(r => new { r.FilePath, r.Status })
-            .SingleOrDefaultAsync();
+        return await _context.InTransactionAsync<(bool Replaced, string? PreviousKey)>(
+            null,
+            async () =>
+            {
+                var current = await _context.Reports.AsNoTracking()
+                    .Where(r => r.Id == reportId)
+                    .Select(r => new { r.FilePath, r.Status })
+                    .SingleOrDefaultAsync(cancellationToken);
 
-        if (current == null || current.Status == DocumentStatus.Signed)
-            return (false, null);
+                if (current == null || current.Status == DocumentStatus.Signed)
+                    return (false, null);
 
-        var previousKey = current.FilePath;
-        var affected = await _context.Reports
-            .Where(r => r.Id == reportId
-                        && (r.Status == null || r.Status != DocumentStatus.Signed)
-                        && r.FilePath == previousKey)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(r => r.FilePath, fileKey)
-                .SetProperty(r => r.FileName, fileName)
-                .SetProperty(r => r.UploadedAt, uploadedAt)
-                .SetProperty(r => r.Status, DocumentStatus.Pending)
-                .SetProperty(r => r.ReviewComment, (string?)null)
-                .SetProperty(r => r.ReviewedAt, (DateTime?)null)
-                .SetProperty(r => r.ReviewedByUserId, (int?)null)
-                // Наличие файла ещё не означает, что электронный отчёт принят ЛПР.
-                .SetProperty(r => r.DoneInElectronicForm, (bool?)false)
-                .SetProperty(r => r.DoneInPaperForm, (bool?)null)
-                .SetProperty(r => r.AllDone, (bool?)false));
+                var previousKey = current.FilePath;
+                var affected = await _context.Reports
+                    .Where(r => r.Id == reportId
+                                && (r.Status == null || r.Status != DocumentStatus.Signed)
+                                && r.FilePath == previousKey)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(r => r.FilePath, fileKey)
+                        .SetProperty(r => r.FileName, fileName)
+                        .SetProperty(r => r.UploadedAt, uploadedAt)
+                        .SetProperty(r => r.AssessmentType, assessmentType)
+                        .SetProperty(r => r.Status, DocumentStatus.Pending)
+                        .SetProperty(r => r.ReviewComment, (string?)null)
+                        .SetProperty(r => r.ReviewedAt, (DateTime?)null)
+                        .SetProperty(r => r.ReviewedByUserId, (int?)null)
+                        // Наличие файла ещё не означает, что электронный отчёт принят ЛПР.
+                        .SetProperty(r => r.DoneInElectronicForm, (bool?)false)
+                        .SetProperty(r => r.DoneInPaperForm, (bool?)null)
+                        .SetProperty(r => r.AllDone, (bool?)false), cancellationToken);
 
-        return affected > 0 ? (true, previousKey) : (false, null);
+                if (affected == 0)
+                    return (false, null);
+
+                foreach (var trackedResult in _context.ChangeTracker
+                             .Entries<ReportAssessmentResult>()
+                             .Where(entry => entry.Entity.ReportId == reportId)
+                             .ToList())
+                {
+                    trackedResult.State = EntityState.Detached;
+                }
+
+                await _context.ReportAssessmentResults
+                    .Where(result => result.ReportId == reportId)
+                    .ExecuteDeleteAsync(cancellationToken);
+                if (assessmentResults.Count > 0)
+                {
+                    _context.ReportAssessmentResults.AddRange(assessmentResults.Select(result =>
+                        new ReportAssessmentResult
+                        {
+                            ReportId = reportId,
+                            StudentNumber = result.StudentNumber,
+                            StudentName = result.StudentName,
+                            AssessmentValue = result.AssessmentValue
+                        }));
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
+
+                return (true, previousKey);
+            },
+            cancellationToken);
     }
 
     public async Task<bool> Review(int reportId, DocumentStatus newStatus, string? comment, DateTime reviewedAt,
@@ -143,6 +184,7 @@ public class ReportDocumentRepository
                 TeacherName = r.Teacher != null ? r.Teacher.Name : null,
                 FileKey = r.FilePath,
                 FileName = r.FileName,
+                AssessmentType = r.AssessmentType,
                 UploadedAt = r.UploadedAt,
                 Status = r.Status,
                 ReviewComment = r.ReviewComment,
