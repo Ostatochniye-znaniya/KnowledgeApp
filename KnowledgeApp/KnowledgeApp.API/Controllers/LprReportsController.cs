@@ -11,23 +11,21 @@ public sealed class LprReportsController(
 {
     [HttpGet("~/LprReports/GetAnalyticalReportFilters")]
     public Task<IResult> GetAnalyticalReportFilters(
-        [FromQuery] int? facultyId,
         CancellationToken cancellationToken) =>
         Execute(async () =>
         {
             Response.Headers.CacheControl = "no-store";
-            return Results.Json(await analyticalReportService.GetFilterOptions(facultyId, cancellationToken));
+            return Results.Json(await analyticalReportService.GetFilterOptions(cancellationToken));
         });
 
     [HttpGet("~/LprReports/GetAnalyticalReports")]
     public Task<IResult> GetAnalyticalReports(
-        [FromQuery] int? facultyId,
         [FromQuery] int? semesterId,
         CancellationToken cancellationToken) =>
         Execute(async () =>
         {
             Response.Headers.CacheControl = "no-store";
-            return Results.Json(await analyticalReportService.GetReports(facultyId, semesterId, cancellationToken));
+            return Results.Json(await analyticalReportService.GetReports(semesterId, cancellationToken));
         });
 
     [HttpPost("~/LprReports/CreateAnalyticalReport")]
@@ -35,7 +33,7 @@ public sealed class LprReportsController(
         [FromBody] CreateAnalyticalReportRequest request,
         CancellationToken cancellationToken) =>
         Execute(async () => Results.Json(await analyticalReportService.CreateReport(
-            request.SemesterId, request.FacultyId, cancellationToken)));
+            request.SemesterId, cancellationToken)));
 
     [HttpPost("~/LprReports/ImportHistoricalSourcePdf")]
     [RequestSizeLimit(UploadRequestLimit)]

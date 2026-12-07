@@ -14,6 +14,5 @@ public sealed record AnalyticalReportDocumentDto(
 
 public sealed class AnalyticalReportFilterOptionsDto
 {
-    public List<FilterOptionDto> Faculties { get; init; } = [];
     public List<FilterOptionDto> Semesters { get; init; } = [];
 }

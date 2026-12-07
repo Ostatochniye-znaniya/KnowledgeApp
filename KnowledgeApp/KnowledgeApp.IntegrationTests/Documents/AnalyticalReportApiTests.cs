@@ -100,37 +100,76 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
                 UploadedAt = DateTime.UtcNow,
                 Status = DocumentStatus.Pending
             });
+
+            var otherFaculty = new Faculty { FacultyName = "UNIVERSITY_UNION_FACULTY" };
+            var otherDepartment = new Department
+            {
+                Name = "UNIVERSITY_UNION_DEPARTMENT",
+                Faculty = otherFaculty
+            };
+            var otherProgram = new StudyProgram
+            {
+                Name = "University-wide test program",
+                CypherOfTheDirection = "UNION-01",
+                Department = otherDepartment
+            };
+            var otherGroup = new StudyGroup
+            {
+                GroupNumber = "UNION-TEST",
+                StudyProgram = otherProgram
+            };
+            var otherDiscipline = new Discipline
+            {
+                Name = "UNIVERSITY_UNION_DISCIPLINE",
+                Department = otherDepartment
+            };
+            var otherTesting = new Testing
+            {
+                Group = otherGroup,
+                Discipline = otherDiscipline,
+                SemesterId = semesterId,
+                Status = "Completed"
+            };
+            db.Testings.Add(otherTesting);
+            await db.SaveChangesAsync();
+
+            db.TestingStudentResults.Add(new TestingStudentResult
+            {
+                TestingId = otherTesting.Id,
+                StudentNumber = 900001,
+                StudentName = "University-wide test student",
+                ResultValue = "Зачёт",
+                SourceSystem = "integration-test",
+                RetrievedAt = DateTime.UtcNow
+            });
             await db.SaveChangesAsync();
         }
 
         using var client = await CreateAuthedClientWithMinio();
-        using var filtersResponse = await client.GetAsync(
-            $"LprReports/GetAnalyticalReportFilters?facultyId={facultyId}");
+        using var filtersResponse = await client.GetAsync("LprReports/GetAnalyticalReportFilters");
         Assert.Equal(HttpStatusCode.OK, filtersResponse.StatusCode);
         var filters = await filtersResponse.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Contains(filters.GetProperty("faculties").EnumerateArray(),
-            option => option.GetProperty("value").GetString() == facultyId.ToString());
         Assert.Contains(filters.GetProperty("semesters").EnumerateArray(),
             option => option.GetProperty("value").GetString() == semesterId.ToString());
 
         using var createResponse = await client.PostAsJsonAsync("LprReports/CreateAnalyticalReport", new
         {
-            semesterId,
-            facultyId
+            semesterId
         });
 
         Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
         var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
         var reportId = created.GetProperty("id").GetInt32();
-        Assert.Equal("ДЕМО — результаты остаточных знаний", created.GetProperty("facultyName").GetString());
-        Assert.Equal(2, created.GetProperty("groupCount").GetInt32());
-        Assert.Equal(10, created.GetProperty("studentCount").GetInt32());
+        Assert.Equal("Все факультеты", created.GetProperty("facultyName").GetString());
+        Assert.Equal(JsonValueKind.Null, created.GetProperty("facultyId").ValueKind);
+        Assert.Equal(3, created.GetProperty("groupCount").GetInt32());
+        Assert.Equal(11, created.GetProperty("studentCount").GetInt32());
 
         using var listResponse = await client.GetAsync(
-            $"LprReports/GetAnalyticalReports?facultyId={facultyId}&semesterId={semesterId}");
+            $"LprReports/GetAnalyticalReports?semesterId={semesterId}");
         Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
         var reports = await listResponse.Content.ReadFromJsonAsync<JsonElement[]>();
-        var listed = Assert.Single(reports!);
+        var listed = Assert.Single(reports!, item => item.GetProperty("id").GetInt32() == reportId);
         Assert.Equal(reportId, listed.GetProperty("id").GetInt32());
 
         using var downloadResponse = await client.GetAsync($"LprReports/DownloadAnalyticalReport/{reportId}");
@@ -148,6 +187,7 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.Contains("График проверки остаточных знаний", pdfText);
         Assert.Contains("Приложение 2. Список сокращений", pdfText);
         Assert.Contains("Приложение 3. Сведения по учебным группам", pdfText);
+        Assert.Contains("UNIVERSITY_UNION_FACULTY", pdfText);
         Assert.Contains("ORDER_APPENDIX_MARKER", pdfText);
         Assert.Contains("SCHEDULE_APPENDIX_MARKER", pdfText);
         Assert.DoesNotContain("TEACHER_APPENDIX_MARKER", pdfText);

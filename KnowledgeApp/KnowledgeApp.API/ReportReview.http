@@ -32,19 +32,18 @@ Content-Type: application/json
   "submitted": true
 }
 
-### Get available semesters and faculties for analytical reports
+### Get available semesters for university analytical reports
 GET {{baseUrl}}/LprReports/GetAnalyticalReportFilters
 
 ### List analytical reports
-GET {{baseUrl}}/LprReports/GetAnalyticalReports?facultyId={{facultyId}}&semesterId={{semesterId}}
+GET {{baseUrl}}/LprReports/GetAnalyticalReports?semesterId={{semesterId}}
 
 ### Generate a new analytical report
 POST {{baseUrl}}/LprReports/CreateAnalyticalReport
 Content-Type: application/json
 
 {
-  "semesterId": {{semesterId}},
-  "facultyId": {{facultyId}}
+  "semesterId": {{semesterId}}
 }
 
 ### Download an analytical report PDF

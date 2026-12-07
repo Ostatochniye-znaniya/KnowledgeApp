@@ -38,20 +38,14 @@ public sealed class AnalyticalReportService
     }
 
     public async Task<AnalyticalReportFilterOptionsDto> GetFilterOptions(
-        int? facultyId,
         CancellationToken cancellationToken)
     {
-        ValidateFilterIds(facultyId, null);
         var availableData = GetAvailableDataQuery();
-        if (facultyId.HasValue)
-            availableData = availableData.Where(testing =>
-                testing.Group!.StudyProgram!.Department!.FacultyId == facultyId.Value);
 
         var candidates = await availableData
             .Select(testing => new
             {
-                SemesterId = testing.SemesterId!.Value,
-                FacultyId = testing.Group!.StudyProgram!.Department!.FacultyId
+                SemesterId = testing.SemesterId!.Value
             })
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -64,23 +58,12 @@ public sealed class AnalyticalReportService
             .Concat(reportSemesterIds)
             .Distinct()
             .ToList();
-        var facultyIds = candidates.Where(item => item.FacultyId != null)
-            .Select(item => item.FacultyId!.Value).Distinct().ToList();
         var semesters = await _context.Semesters.AsNoTracking()
             .Where(item => semesterIds.Contains(item.Id))
-            .ToListAsync(cancellationToken);
-        var faculties = await _context.Faculties.AsNoTracking()
-            .Where(item => facultyIds.Contains(item.Id))
-            .OrderBy(item => item.FacultyName)
             .ToListAsync(cancellationToken);
 
         return new AnalyticalReportFilterOptionsDto
         {
-            Faculties = faculties.Select(item => new FilterOptionDto
-            {
-                Value = item.Id.ToString(),
-                Label = item.FacultyName
-            }).ToList(),
             Semesters = semesters
                 .OrderByDescending(item => item.SemesterYear)
                 .ThenByDescending(item => item.SemesterPart)
@@ -93,11 +76,10 @@ public sealed class AnalyticalReportService
     }
 
     public async Task<List<AnalyticalReportDocumentDto>> GetReports(
-        int? facultyId,
         int? semesterId,
         CancellationToken cancellationToken)
     {
-        ValidateFilterIds(facultyId, semesterId);
+        ValidateFilterIds(null, semesterId);
 
         var rows = await (
                 from document in _context.AnalyticalReportDocuments.AsNoTracking()
@@ -106,7 +88,7 @@ public sealed class AnalyticalReportService
                 join faculty in _context.Faculties.AsNoTracking()
                     on document.FacultyId equals (int?)faculty.Id into faculties
                 from faculty in faculties.DefaultIfEmpty()
-                where (!facultyId.HasValue || document.FacultyId == facultyId.Value)
+                where document.FacultyId == null
                     && (!semesterId.HasValue || document.SemesterId == semesterId.Value)
                 orderby document.CreatedAt descending, document.Id descending
                 select new
@@ -127,41 +109,29 @@ public sealed class AnalyticalReportService
 
     public async Task<AnalyticalReportDocumentDto> CreateReport(
         int semesterId,
-        int? facultyId,
         CancellationToken cancellationToken)
     {
-        ValidateFilterIds(facultyId, semesterId);
+        ValidateFilterIds(null, semesterId);
 
         var semester = await _context.Semesters.AsNoTracking()
             .SingleOrDefaultAsync(item => item.Id == semesterId, cancellationToken)
             ?? throw new DocumentValidationException("Выбранный семестр не найден.");
 
-        var facultyName = "Все факультеты";
-        if (facultyId.HasValue)
-        {
-            facultyName = await _context.Faculties.AsNoTracking()
-                .Where(item => item.Id == facultyId.Value)
-                .Select(item => item.FacultyName)
-                .SingleOrDefaultAsync(cancellationToken)
-                ?? throw new DocumentValidationException("Выбранный факультет не найден.");
-        }
+        const string facultyName = "Все факультеты";
 
-        var sections = await BuildSections(semesterId, facultyId, cancellationToken);
+        var sections = await BuildSections(semesterId, null, cancellationToken);
         if (sections.Count == 0)
         {
-            if (!facultyId.HasValue)
-            {
-                var sourceDocument = await _context.AnalyticalReportDocuments.AsNoTracking()
-                    .SingleOrDefaultAsync(document =>
-                        document.SemesterId == semesterId &&
-                        document.FacultyId == null &&
-                        (document.AggregateDataJson != null ||
-                         document.FileName == HistoricalSourceFileName),
-                        cancellationToken);
-                if (sourceDocument is not null)
-                    return ToDto(sourceDocument, facultyName, PeriodLabel(
-                        semester.SemesterYear, semester.SemesterPart, semester.YearPart));
-            }
+            var sourceDocument = await _context.AnalyticalReportDocuments.AsNoTracking()
+                .SingleOrDefaultAsync(document =>
+                    document.SemesterId == semesterId &&
+                    document.FacultyId == null &&
+                    (document.AggregateDataJson != null ||
+                     document.FileName == HistoricalSourceFileName),
+                    cancellationToken);
+            if (sourceDocument is not null)
+                return ToDto(sourceDocument, facultyName, PeriodLabel(
+                    semester.SemesterYear, semester.SemesterPart, semester.YearPart));
 
             throw new DocumentValidationException("За выбранный семестр нет данных для сводного отчёта.");
         }
@@ -188,7 +158,7 @@ public sealed class AnalyticalReportService
         var document = new AnalyticalReportDocument
         {
             SemesterId = semesterId,
-            FacultyId = facultyId,
+            FacultyId = null,
             CreatedAt = createdAt,
             FileKey = fileKey,
             FileName = fileName,

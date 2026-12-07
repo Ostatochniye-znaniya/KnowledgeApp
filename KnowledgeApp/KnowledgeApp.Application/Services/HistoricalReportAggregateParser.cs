@@ -47,7 +47,7 @@ public static class HistoricalReportAggregateParser
             var page = pdf.GetPage(pageNumber);
             var pageText = PdfTextExtractor.GetTextFromPage(page);
             pageTexts.Add(pageText);
-            foreach (var line in pageText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            foreach (var line in pageText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var appendixMatch = Regex.Match(line.Trim(), @"^Приложение\s+(?<number>\d{1,2})\s*\.?$");
                 if (appendixMatch.Success &&
@@ -274,16 +274,16 @@ public static class HistoricalReportAggregateParser
     private static List<string> ParseIntroduction(IReadOnlyList<string> pageTexts)
     {
         var startPage = Array.FindIndex(pageTexts.ToArray(), page =>
-            page.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            page.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Any(line => line.Trim() == "Введение"));
         var endPage = Array.FindIndex(pageTexts.ToArray(), page =>
-            page.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            page.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Any(line => Regex.IsMatch(line.Trim(), @"^Таблица\s+1\s*[–-]")));
         if (startPage < 0 || endPage <= startPage)
             return [];
 
-        var startLines = pageTexts[startPage].Split(['\r', '\n']);
-        var endLines = pageTexts[endPage].Split(['\r', '\n']);
+        var startLines = pageTexts[startPage].Split(new[] { '\r', '\n' });
+        var endLines = pageTexts[endPage].Split(new[] { '\r', '\n' });
         var startLine = Array.FindIndex(startLines, line => line.Trim() == "Введение") + 1;
         var endLine = Array.FindIndex(endLines, line =>
             Regex.IsMatch(line.Trim(), @"^Таблица\s+1\s*[–-]"));
@@ -296,7 +296,7 @@ public static class HistoricalReportAggregateParser
         var overviewPages = new List<(string Name, List<string> Paragraphs)>();
         foreach (var pageText in pageTexts)
         {
-            var lines = pageText.Split(['\r', '\n']);
+            var lines = pageText.Split(new[] { '\r', '\n' });
             var headingLine = Array.FindIndex(lines, line => Regex.IsMatch(
                 line.Trim(),
                 @"^\d{1,2}\s+Результаты проверки остаточных знаний",
@@ -345,7 +345,7 @@ public static class HistoricalReportAggregateParser
         var end = new Regex(endPattern, options).Match(text, start.Index + start.Length);
         if (!end.Success || end.Index <= start.Index)
             return [];
-        return NormalizeParagraphs(text[start.Index..end.Index].Split(['\r', '\n']));
+        return NormalizeParagraphs(text[start.Index..end.Index].Split(new[] { '\r', '\n' }));
     }
 
     private static List<string> ExtractParagraphsFromPages(
@@ -358,7 +358,7 @@ public static class HistoricalReportAggregateParser
         var lines = new List<string>();
         for (var pageIndex = startPage; pageIndex <= endPage; pageIndex++)
         {
-            var pageLines = pages[pageIndex].Split(['\r', '\n']);
+            var pageLines = pages[pageIndex].Split(new[] { '\r', '\n' });
             var first = pageIndex == startPage ? startLine : 0;
             var last = pageIndex == endPage ? endLine : pageLines.Length;
             lines.AddRange(pageLines[first..last]);
@@ -472,7 +472,7 @@ public static class HistoricalReportAggregateParser
         string reportText,
         IReadOnlyList<(int AppendixNumber, string Group, string Details)> positionRows)
     {
-        var lines = reportText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        var lines = reportText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         var appendices = new List<HistoricalReportAppendixDto>();
         var positionedDetails = positionRows
             .GroupBy(row => (row.AppendixNumber, row.Group))
@@ -596,7 +596,7 @@ public static class HistoricalReportAggregateParser
 
     private static List<HistoricalReportAbbreviationDto> ParseAbbreviations(string reportText)
     {
-        var lines = reportText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        var lines = reportText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         var start = FindStandaloneAppendixMarker(lines, 2, 0);
         var end = FindStandaloneAppendixMarker(lines, 3, start + 1);
         if (start < 0 || end < 0)
@@ -660,10 +660,10 @@ public static class HistoricalReportAggregateParser
     private static byte[] ExtractOrderAppendixPdf(PdfDocument sourcePdf, IReadOnlyList<string> pageTexts)
     {
         var startPage = Array.FindIndex(pageTexts.ToArray(), page =>
-            page.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            page.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Any(line => line.Trim() == "Приложение 1")) + 1;
         var endPage = Array.FindIndex(pageTexts.ToArray(), page =>
-            page.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            page.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Any(line => line.Trim() == "Приложение 2")) + 1;
         if (startPage <= 0 || endPage <= startPage)
             throw new InvalidDataException("Не удалось определить страницы приложения с приказом.");
@@ -833,7 +833,7 @@ public static class HistoricalReportAggregateParser
 
     private static Dictionary<string, string[]> ReadSummaryRows(string reportText, int tableNumber)
     {
-        var lines = reportText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        var lines = reportText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         var headerPattern = new Regex(
             $@"^Таблица\s+{tableNumber}\s*[–-]",
             RegexOptions.CultureInvariant);
@@ -894,7 +894,7 @@ public static class HistoricalReportAggregateParser
         int SpecialistProgramCount,
         int MasterProgramCount) ParseSummaryTotals(string reportText)
     {
-        var lines = reportText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+        var lines = reportText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim())
             .ToList();
         var rosterLine = lines.FirstOrDefault(line => line.StartsWith("Всего по ", StringComparison.Ordinal))
