@@ -138,6 +138,29 @@ public sealed class AnalyticalReportService
 
         var createdAt = DateTime.UtcNow;
         var period = PeriodLabel(semester.SemesterYear, semester.SemesterPart, semester.YearPart);
+        var sourceAggregateJson = await _context.AnalyticalReportDocuments.AsNoTracking()
+            .Where(document =>
+                document.SemesterId == semesterId &&
+                document.FacultyId == null &&
+                document.AggregateDataJson != null)
+            .OrderByDescending(document => document.CreatedAt)
+            .Select(document => document.AggregateDataJson)
+            .FirstOrDefaultAsync(cancellationToken);
+        var sourceAggregate = sourceAggregateJson is null
+            ? null
+            : JsonSerializer.Deserialize<HistoricalReportAggregateDto>(sourceAggregateJson);
+        var order = await _context.Orders.AsNoTracking()
+            .Where(item => item.SemesterId == semesterId)
+            .OrderByDescending(item => item.OrderDate)
+            .ThenByDescending(item => item.CreatedAt)
+            .Select(item => new
+            {
+                item.Number,
+                item.OrderDate,
+                item.TestingStartDate,
+                item.TestingEndDate
+            })
+            .FirstOrDefaultAsync(cancellationToken);
         var appendixDocuments = await BuildAppendixDocuments(
             semesterId,
             cancellationToken);
@@ -147,6 +170,18 @@ public sealed class AnalyticalReportService
             FacultyName = facultyName,
             GeneratedAt = createdAt,
             Sections = sections,
+            OrderNumber = order?.Number,
+            OrderDate = order?.OrderDate,
+            TestingStartDate = order?.TestingStartDate,
+            TestingEndDate = order?.TestingEndDate,
+            FacultyNarratives = sourceAggregate?.Faculties
+                .Where(faculty => faculty.OverviewParagraphs.Count > 0)
+                .Select(faculty => new AnalyticalReportFacultyNarrativeDto
+                {
+                    FacultyName = faculty.Name,
+                    Paragraphs = faculty.OverviewParagraphs
+                })
+                .ToList() ?? [],
             AppendixDocuments = appendixDocuments
         });
 

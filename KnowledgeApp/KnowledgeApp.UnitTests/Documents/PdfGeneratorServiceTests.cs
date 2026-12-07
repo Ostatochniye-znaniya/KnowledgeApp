@@ -73,6 +73,18 @@ public class PdfGeneratorServiceTests
             Period = "весенний семестр 2025/2026 учебного года",
             FacultyName = "Институт информационных технологий",
             GeneratedAt = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc),
+            OrderNumber = "579-ОД",
+            OrderDate = new DateOnly(2026, 5, 14),
+            TestingStartDate = new DateOnly(2026, 5, 14),
+            TestingEndDate = new DateOnly(2026, 7, 10),
+            FacultyNarratives =
+            [
+                new AnalyticalReportFacultyNarrativeDto
+                {
+                    FacultyName = "Институт информационных технологий",
+                    Paragraphs = ["Оригинальный текст для подразделения института."]
+                }
+            ],
             Sections =
             [
                 new AnalyticalReportSectionDto
@@ -160,7 +172,12 @@ public class PdfGeneratorServiceTests
         Assert.Contains("Содержание", text);
         Assert.Contains("Введение 3", text);
         Assert.Contains("Введение. Сводные результаты проверки", text);
+        Assert.Contains("является инструментом мониторинга оценки уровня знаний обучающихся", text);
+        Assert.Contains("весенний семестр 2025/2026 года обучения", text);
+        Assert.Contains("Приказа №579-ОД от 14.05.2026", text);
+        Assert.Contains("Период проведения проверки: с 14.05.2026 по 10.07.2026.", text);
         Assert.Contains("Результаты проверки остаточных знаний Институт информационных технологий", text);
+        Assert.Contains("Оригинальный текст для подразделения института.", text);
         Assert.Contains("Сводка по факультетам и институтам", text);
         Assert.Contains("Выводы", text);
         Assert.DoesNotContain("Приложение. График ПОЗ", text);

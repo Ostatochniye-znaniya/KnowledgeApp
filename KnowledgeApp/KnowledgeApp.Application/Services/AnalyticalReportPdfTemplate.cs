@@ -172,7 +172,7 @@ internal static class AnalyticalReportPdfTemplate
     {
         AddSummary(document, report, sections, pageNumbers, contentsPageCount, regularFont, boldFont);
         var tableNumber = 1;
-        AddFacultyAnalysis(document, sections, pageNumbers, contentsPageCount, regularFont, boldFont, ref tableNumber);
+        AddFacultyAnalysis(document, report, sections, pageNumbers, contentsPageCount, regularFont, boldFont, ref tableNumber);
         AddConclusions(document, sections, pageNumbers, contentsPageCount, regularFont, boldFont);
         AddAppendices(document, report, sections, pageNumbers, contentsPageCount, regularFont, boldFont, ref tableNumber);
         AddApprovalSheet(document, report, pageNumbers, contentsPageCount, regularFont, boldFont);
@@ -318,7 +318,23 @@ internal static class AnalyticalReportPdfTemplate
         AddTrackedHeading(document, "Введение. Сводные результаты проверки", IntroductionKey,
             pageNumbers, pageOffset, boldFont, 16);
         AddBody(document,
-            $"Проверка остаточных знаний проведена в период «{report.Period}». В отчёт включены только группы и дисциплины, для которых в системе сохранены результаты аттестации и/или тестирования.",
+            $"Проверка остаточных знаний в Московском политехническом университете является инструментом мониторинга оценки уровня знаний обучающихся по ранее изученным дисциплинам (модулям), который проводится два раза в год не ранее чем через 3 месяца после завершения изучения курса. Проверка остаточных знаний (далее — ПОЗ) обучающихся университета за {AcademicPeriodForIntroduction(report.Period)} проводилась во исполнение Приказа №{report.OrderNumber ?? "не указан"} от {FormatDate(report.OrderDate)} «О проведении проверки остаточных знаний обучающихся» (далее — Приказ).",
+            regularFont);
+        AddBody(document,
+            "Основная цель проверки остаточных знаний — оценка уровня остаточных знаний обучающихся по ранее изученным дисциплинам (модулям) в контексте мониторинга эффективности реализуемых образовательных программ и повышения качества подготовки квалифицированных специалистов.",
+            regularFont);
+        AddBody(document, "Основные задачи проверки остаточных знаний:", regularFont);
+        AddBody(document,
+            "1. Сбор и анализ информации об уровне остаточных знаний и умений после завершения изучения дисциплин (модулей).",
+            regularFont);
+        AddBody(document,
+            "2. Сравнительный анализ результатов промежуточной аттестации и проверки остаточных знаний обучающихся.",
+            regularFont);
+        AddBody(document,
+            $"Период проведения проверки: с {FormatDate(report.TestingStartDate)} по {FormatDate(report.TestingEndDate)}.",
+            regularFont);
+        AddBody(document,
+            "В отчёт включены только группы и дисциплины, для которых в системе сохранены результаты аттестации и/или тестирования.",
             regularFont);
 
         var students = GetUniqueStudents(sections);
@@ -364,6 +380,7 @@ internal static class AnalyticalReportPdfTemplate
 
     private static void AddFacultyAnalysis(
         Document document,
+        AnalyticalReportPdfDto report,
         IReadOnlyList<AnalyticalReportSectionDto> sections,
         IDictionary<string, int> pageNumbers,
         int pageOffset,
@@ -384,9 +401,17 @@ internal static class AnalyticalReportPdfTemplate
             AddTrackedHeading(document, heading, FacultyKey(faculty.Key), pageNumbers, pageOffset, boldFont, 14);
             var facultyRows = faculty.ToList();
             var facultyStudents = GetUniqueStudents(facultyRows);
-            AddBody(document,
-                $"В выборку вошли {CountGroups(facultyRows)} групп, {CountDisciplines(facultyRows)} групп / дисциплин и {facultyStudents.Count} записей об обучающихся.",
-                regularFont);
+            var narrative = report.FacultyNarratives.FirstOrDefault(item =>
+                string.Equals(item.FacultyName.Trim(), faculty.Key.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (narrative is { Paragraphs.Count: > 0 })
+            {
+                foreach (var paragraph in narrative.Paragraphs)
+                    AddBody(document, paragraph, regularFont);
+            }
+            else
+                AddBody(document,
+                    $"В выборку вошли {CountGroups(facultyRows)} групп, {CountDisciplines(facultyRows)} групп / дисциплин и {facultyStudents.Count} записей об обучающихся.",
+                    regularFont);
             AddAssessmentTables(document, facultyRows, regularFont, boldFont, ref tableNumber);
 
             facultyIndex++;
@@ -921,6 +946,12 @@ internal static class AnalyticalReportPdfTemplate
             .SetFontSize(fontSize)
             .SetFontColor(color ?? ColorConstants.BLACK)
             .SetMarginBottom(8));
+
+    private static string AcademicPeriodForIntroduction(string period) =>
+        period.Replace(" учебного года", " года обучения", StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatDate(DateOnly? date) =>
+        date?.ToString("dd.MM.yyyy", CultureInfo.GetCultureInfo("ru-RU")) ?? "не указана";
 
     private static string FormatAssessmentMetric(IEnumerable<string?> source, bool isCredit)
     {
