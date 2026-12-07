@@ -1,0 +1,68 @@
+services:
+  ssh-tunnel:
+    build:
+      context: .
+      dockerfile: ssh-tunnel.Dockerfile
+    secrets:
+      - ssh_password
+    command:
+      - -N
+      - -L
+      - 0.0.0.0:3306:${APP_SSH_REMOTE_HOST:-localhost}:${APP_SSH_REMOTE_PORT:-3307}
+      - -p
+      - "${APP_SSH_PORT:-22}"
+      - -o
+      - BatchMode=no
+      - -o
+      - ExitOnForwardFailure=yes
+      - -o
+      - ServerAliveInterval=30
+      - -o
+      - ServerAliveCountMax=3
+      - -o
+      - PreferredAuthentications=password
+      - -o
+      - PasswordAuthentication=yes
+      - -o
+      - PubkeyAuthentication=no
+      - -o
+      - KbdInteractiveAuthentication=no
+      - -o
+      - NumberOfPasswordPrompts=1
+      - -o
+      - StrictHostKeyChecking=yes
+      - -o
+      - GlobalKnownHostsFile=/dev/null
+      - -o
+      - UserKnownHostsFile=/run/ssh/known_hosts
+      - "${APP_SSH_USER:-root}@${APP_SSH_HOST:-oz.ddolgoff.ru}"
+    environment:
+      SSH_ASKPASS: /usr/local/bin/ssh-askpass
+      SSH_ASKPASS_REQUIRE: force
+      DISPLAY: ":0"
+    volumes:
+      - type: bind
+        source: "${APP_SSH_KNOWN_HOSTS_PATH:?Set APP_SSH_KNOWN_HOSTS_PATH in .env}"
+        target: /run/ssh/known_hosts
+        read_only: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: "on-failure:2"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "3306"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  api:
+    depends_on:
+      ssh-tunnel:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__DefaultConnection: "server=ssh-tunnel;port=3306;database=${APP_DB_NAME:?Set APP_DB_NAME in .env};user=${APP_DB_USER:?Set APP_DB_USER in .env};password=${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env};SslMode=${APP_DB_SSL_MODE:-Preferred}"
+
+secrets:
+  ssh_password:
+    file: ../.ssh-tunnel-password

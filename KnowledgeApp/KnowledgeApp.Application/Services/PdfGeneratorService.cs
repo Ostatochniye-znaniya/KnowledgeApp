@@ -368,5 +368,31 @@ namespace KnowledgeApp.Application.Services
             }
         }
 
+        public byte[] GenerateAnalyticalReportPdf(AnalyticalReportPdfDto report)
+        {
+            try
+            {
+                return AnalyticalReportPdfTemplate.Generate(report, LoadFonts);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Ошибка при генерации сводного аналитического PDF-отчёта");
+                throw new Exception($"Ошибка при генерации сводного PDF-отчёта: {ex.Message}", ex);
+            }
+        }
+
+        public byte[] GenerateHistoricalAggregateReportPdf(HistoricalReportAggregateDto report)
+        {
+            try
+            {
+                return HistoricalAggregateReportPdfTemplate.Generate(report, LoadFonts);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Ошибка при генерации сводного PDF-отчёта из агрегированных данных");
+                throw new Exception($"Ошибка при генерации сводного PDF-отчёта: {ex.Message}", ex);
+            }
+        }
+
     }
 }

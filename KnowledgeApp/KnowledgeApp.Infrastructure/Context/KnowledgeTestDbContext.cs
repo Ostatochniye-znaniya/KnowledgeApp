@@ -46,6 +46,8 @@ public partial class KnowledgeTestDbContext : DbContext
 
     public virtual DbSet<Report> Reports { get; set; }
 
+    public virtual DbSet<ReportAssessmentResult> ReportAssessmentResults { get; set; }
+
     public virtual DbSet<Role> Roles { get; set; }
 
     public virtual DbSet<Semester> Semesters { get; set; }
@@ -64,6 +66,11 @@ public partial class KnowledgeTestDbContext : DbContext
     public virtual DbSet<StudyProgram> StudyPrograms { get; set; }
 
     public virtual DbSet<Testing> Testings { get; set; }
+
+    public virtual DbSet<TestingStudentResult> TestingStudentResults { get; set; }
+
+    public virtual DbSet<AnalyticalReportDocument> AnalyticalReportDocuments { get; set; }
+
     public virtual DbSet<TestingTeacherApproval> TestingTeacherApprovals { get; set; }
 
     public virtual DbSet<WorkflowNotification> WorkflowNotifications { get; set; }
@@ -203,6 +210,9 @@ public partial class KnowledgeTestDbContext : DbContext
             entity.Property(e => e.ResultOfAttestation)
                 .HasColumnType("text")
                 .HasColumnName("result_of_attestation");
+            entity.Property(e => e.AssessmentType)
+                .HasMaxLength(20)
+                .HasColumnName("assessment_type");
             entity.Property(e => e.TeacherId).HasColumnName("teacher_id");
             entity.Property(e => e.FileName)
                 .HasMaxLength(255)
@@ -237,6 +247,55 @@ public partial class KnowledgeTestDbContext : DbContext
                 .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("reports_ibfk_2");
         });
+
+        modelBuilder.Entity<ReportAssessmentResult>(entity =>
+        {
+            entity.HasKey(e => new { e.ReportId, e.StudentNumber }).HasName("PRIMARY");
+            entity.ToTable("report_assessment_results");
+
+            entity.Property(e => e.ReportId).HasColumnName("report_id");
+            entity.Property(e => e.StudentNumber).HasColumnName("student_number");
+            entity.Property(e => e.StudentName)
+                .HasMaxLength(255)
+                .HasColumnName("student_name");
+            entity.Property(e => e.AssessmentValue)
+                .HasMaxLength(100)
+                .HasColumnName("assessment_value");
+
+            entity.HasOne(e => e.Report)
+                .WithMany(e => e.AssessmentResults)
+                .HasForeignKey(e => e.ReportId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("report_assessment_results_report_fk");
+        });
+
+        modelBuilder.Entity<AnalyticalReportDocument>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PRIMARY");
+            entity.ToTable("analytical_report_documents");
+            entity.HasIndex(e => new { e.FacultyId, e.SemesterId, e.CreatedAt },
+                "ix_analytical_report_documents_scope_created");
+
+            entity.Property(e => e.Id).HasColumnName("id").ValueGeneratedOnAdd();
+            entity.Property(e => e.SemesterId).HasColumnName("semester_id");
+            entity.Property(e => e.FacultyId).HasColumnName("faculty_id");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.FileKey).HasMaxLength(1024).HasColumnName("file_key");
+            entity.Property(e => e.FileName).HasMaxLength(255).HasColumnName("file_name");
+            entity.Property(e => e.GroupCount).HasColumnName("group_count");
+            entity.Property(e => e.StudentCount).HasColumnName("student_count");
+            entity.Property(e => e.AggregateDataJson).HasColumnType("longtext").HasColumnName("aggregate_data_json");
+
+            entity.HasOne<Semester>().WithMany()
+                .HasForeignKey(e => e.SemesterId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("analytical_report_documents_semester_fk");
+            entity.HasOne<Faculty>().WithMany()
+                .HasForeignKey(e => e.FacultyId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("analytical_report_documents_faculty_fk");
+        });
+
 
         modelBuilder.Entity<Role>(entity =>
         {
@@ -611,6 +670,33 @@ public partial class KnowledgeTestDbContext : DbContext
                 .HasForeignKey(d => d.SemesterId)
                 .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("testing_ibfk_4");
+        });
+
+        modelBuilder.Entity<TestingStudentResult>(entity =>
+        {
+            entity.HasKey(e => new { e.TestingId, e.StudentNumber }).HasName("PRIMARY");
+            entity.ToTable("testing_student_results");
+
+            entity.Property(e => e.TestingId).HasColumnName("testing_id");
+            entity.Property(e => e.StudentNumber).HasColumnName("student_number");
+            entity.Property(e => e.StudentName)
+                .HasMaxLength(255)
+                .HasColumnName("student_name");
+            entity.Property(e => e.ResultValue)
+                .HasMaxLength(100)
+                .HasColumnName("result_value");
+            entity.Property(e => e.SourceSystem)
+                .HasMaxLength(32)
+                .HasColumnName("source_system");
+            entity.Property(e => e.RetrievedAt)
+                .HasColumnType("datetime(6)")
+                .HasColumnName("retrieved_at");
+
+            entity.HasOne(e => e.Testing)
+                .WithMany(e => e.StudentResults)
+                .HasForeignKey(e => e.TestingId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("testing_student_results_testing_fk");
         });
 
         modelBuilder.Entity<TestingTeacherApproval>(entity =>

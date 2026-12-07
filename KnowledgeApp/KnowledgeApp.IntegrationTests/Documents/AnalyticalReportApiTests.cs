@@ -1,0 +1,181 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using KnowledgeApp.API.Seeding;
+using KnowledgeApp.Domain.Enums;
+using KnowledgeApp.Infrastructure.Entities;
+using KnowledgeApp.Infrastructure.Storage;
+using KnowledgeApp.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace KnowledgeApp.IntegrationTests.Documents;
+
+[Collection(IntegrationCollection.Name)]
+public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixture<MinioFixture>
+{
+    private readonly MinioFixture _minio;
+    private readonly string _bucket = $"analytical-reports-{Guid.NewGuid():N}";
+
+    public AnalyticalReportApiTests(KnowledgeAppFactory factory, MinioFixture minio) : base(factory)
+    {
+        _minio = minio;
+    }
+
+    [Fact]
+    public async Task CreateReport_PersistsPdfAndReturnsItInFilteredList()
+    {
+        int semesterId;
+        int facultyId;
+        var orderPdf = CreateMarkerPdf("ORDER_APPENDIX_MARKER");
+        var schedulePdf = CreateMarkerPdf("SCHEDULE_APPENDIX_MARKER");
+        var teacherPdf = CreateMarkerPdf("TEACHER_APPENDIX_MARKER");
+        var orderKey = $"orders/{Guid.NewGuid():N}.pdf";
+        var scheduleKey = $"schedules/{Guid.NewGuid():N}.pdf";
+        var teacherReportKey = $"reports/{Guid.NewGuid():N}.pdf";
+        using var storage = new S3FileStorage(_minio.CreateOptions(_bucket), NullLogger<S3FileStorage>.Instance);
+        await storage.SaveAsync(orderKey, new MemoryStream(orderPdf), "application/pdf");
+        await storage.SaveAsync(scheduleKey, new MemoryStream(schedulePdf), "application/pdf");
+        await storage.SaveAsync(teacherReportKey, new MemoryStream(teacherPdf), "application/pdf");
+
+        await using (var db = Factory.CreateDbContext())
+        {
+            await DevelopmentAssessmentDataSeeder.SeedAsync(db);
+            semesterId = await db.Semesters
+                .OrderByDescending(item => item.SemesterYear)
+                .ThenByDescending(item => item.SemesterPart)
+                .Select(item => item.Id)
+                .FirstAsync();
+            facultyId = await db.Faculties
+                .Where(item => item.FacultyName == DevelopmentAssessmentDataSeeder.DemoFacultyName)
+                .Select(item => item.Id)
+                .SingleAsync();
+            var semester = await db.Semesters.SingleAsync(item => item.Id == semesterId);
+            var scheduledTesting = await db.Testings
+                .Where(item => item.SemesterId == semesterId &&
+                               item.Group!.StudyProgram!.Department!.FacultyId == facultyId)
+                .OrderBy(item => item.Id)
+                .FirstAsync();
+            scheduledTesting.ScheduledDate = semester.SemesterPart == 1
+                ? new DateTime(semester.SemesterYear, 3, 15)
+                : new DateTime(semester.SemesterYear, 10, 15);
+            scheduledTesting.ScheduledTime = new TimeSpan(9, 0, 0);
+            scheduledTesting.Room = "101";
+
+            var teacherReport = await db.Reports.OrderBy(item => item.Id).FirstAsync();
+            teacherReport.FilePath = teacherReportKey;
+            teacherReport.FileName = "teacher-report.pdf";
+            teacherReport.UploadedAt = DateTime.UtcNow;
+            teacherReport.Status = DocumentStatus.Pending;
+
+            db.Orders.Add(new Order
+            {
+                Number = "TEST-1",
+                Name = "Integration order",
+                Status = "issued",
+                OrderDate = new DateOnly(2026, 12, 1),
+                SemesterId = semesterId,
+                EducationControlDepartmentHead = "Test",
+                EducationalMethodicalCenterHead = "Test",
+                InspectionSummaryDeadline = new DateOnly(2026, 12, 10),
+                SurveySummaryDeadline = new DateOnly(2026, 12, 11),
+                ElectronicReportDeadline = new DateOnly(2026, 12, 12),
+                TestingStartDate = new DateOnly(2026, 12, 2),
+                TestingEndDate = new DateOnly(2026, 12, 9),
+                FileKey = orderKey,
+                FileSize = orderPdf.Length,
+                CreatedAt = DateTime.UtcNow
+            });
+            db.ScheduleDocuments.Add(new ScheduleDocument
+            {
+                FacultyId = facultyId,
+                SemesterId = semesterId,
+                FileKey = scheduleKey,
+                FileName = "integration-schedule.pdf",
+                FileSize = schedulePdf.Length,
+                UploadedAt = DateTime.UtcNow,
+                Status = DocumentStatus.Pending
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var client = await CreateAuthedClientWithMinio();
+        using var filtersResponse = await client.GetAsync(
+            $"LprReports/GetAnalyticalReportFilters?facultyId={facultyId}");
+        Assert.Equal(HttpStatusCode.OK, filtersResponse.StatusCode);
+        var filters = await filtersResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains(filters.GetProperty("faculties").EnumerateArray(),
+            option => option.GetProperty("value").GetString() == facultyId.ToString());
+        Assert.Contains(filters.GetProperty("semesters").EnumerateArray(),
+            option => option.GetProperty("value").GetString() == semesterId.ToString());
+
+        using var createResponse = await client.PostAsJsonAsync("LprReports/CreateAnalyticalReport", new
+        {
+            semesterId,
+            facultyId
+        });
+
+        Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var reportId = created.GetProperty("id").GetInt32();
+        Assert.Equal("ДЕМО — результаты остаточных знаний", created.GetProperty("facultyName").GetString());
+        Assert.Equal(2, created.GetProperty("groupCount").GetInt32());
+        Assert.Equal(10, created.GetProperty("studentCount").GetInt32());
+
+        using var listResponse = await client.GetAsync(
+            $"LprReports/GetAnalyticalReports?facultyId={facultyId}&semesterId={semesterId}");
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+        var reports = await listResponse.Content.ReadFromJsonAsync<JsonElement[]>();
+        var listed = Assert.Single(reports!);
+        Assert.Equal(reportId, listed.GetProperty("id").GetInt32());
+
+        using var downloadResponse = await client.GetAsync($"LprReports/DownloadAnalyticalReport/{reportId}");
+        Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
+        Assert.Equal("application/pdf", downloadResponse.Content.Headers.ContentType?.MediaType);
+        var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
+        Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(pdf, 0, 5));
+        using var pdfDocument = new iText.Kernel.Pdf.PdfDocument(
+            new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
+        var pdfText = string.Join(Environment.NewLine,
+            Enumerable.Range(1, pdfDocument.GetNumberOfPages())
+                .Select(page => iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
+                    pdfDocument.GetPage(page))));
+        Assert.DoesNotContain("Отчет о проверке остаточных знаний", pdfText);
+        Assert.Contains("График проверки остаточных знаний", pdfText);
+        Assert.Contains("Приложение 2. Список сокращений", pdfText);
+        Assert.Contains("Приложение 3. Сведения по учебным группам", pdfText);
+        Assert.Contains("ORDER_APPENDIX_MARKER", pdfText);
+        Assert.Contains("SCHEDULE_APPENDIX_MARKER", pdfText);
+        Assert.DoesNotContain("TEACHER_APPENDIX_MARKER", pdfText);
+    }
+
+    private static byte[] CreateMarkerPdf(string marker)
+    {
+        using var stream = new MemoryStream();
+        using (var document = new iText.Layout.Document(
+                   new iText.Kernel.Pdf.PdfDocument(new iText.Kernel.Pdf.PdfWriter(stream))))
+            document.Add(new iText.Layout.Element.Paragraph(marker));
+        return stream.ToArray();
+    }
+
+    private async Task<HttpClient> CreateAuthedClientWithMinio()
+    {
+        var options = _minio.CreateOptions(_bucket);
+        var factory = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<KnowledgeApp.Infrastructure.Storage.S3StorageOptions>();
+            services.AddSingleton(options);
+        }));
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri($"http://localhost{KnowledgeAppFactory.PathBase}/"),
+            HandleCookies = true
+        });
+        await KnowledgeAppFactory.AuthenticateAsAsync(client);
+        return client;
+    }
+}

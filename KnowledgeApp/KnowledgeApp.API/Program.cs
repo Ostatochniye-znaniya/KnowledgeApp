@@ -2,6 +2,7 @@ using KnowledgeApp.Application.Services;
 using KnowledgeApp.Application.Interfaces;
 using KnowledgeApp.Application.DTOs.MockAuth;
 using KnowledgeApp.Application.Services.MockAuth;
+using KnowledgeApp.API.Seeding;
 using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Repositories;
 using KnowledgeApp.API.Authentication;
@@ -33,6 +34,23 @@ foreach (var path in envCandidates)
         Env.Load(full);
         break;
     }
+}
+
+var developmentAssessmentDataValue =
+    Environment.GetEnvironmentVariable("DEVELOPMENT_ASSESSMENT_DATA_ENABLED");
+if (!string.IsNullOrWhiteSpace(developmentAssessmentDataValue) &&
+    !bool.TryParse(developmentAssessmentDataValue, out _))
+{
+    throw new InvalidOperationException("DEVELOPMENT_ASSESSMENT_DATA_ENABLED must be either 'true' or 'false'.");
+}
+
+var seedDevelopmentAssessmentData =
+    bool.TryParse(developmentAssessmentDataValue, out var developmentAssessmentDataEnabled) &&
+    developmentAssessmentDataEnabled;
+if (seedDevelopmentAssessmentData && !builder.Environment.IsDevelopment())
+{
+    throw new InvalidOperationException(
+        "Тестовые оценки можно добавлять только в окружении Development.");
 }
 
 var allowedOrigins = Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS")
@@ -104,10 +122,29 @@ services.AddControllers()
     });
 
 services.AddHttpClient(); // Для авторизации надо
-services.Configure<AdminStudentDirectoryOptions>(
-    builder.Configuration.GetSection("AdminStudentDirectory"));
-services.AddHttpClient<IStudentDirectoryClient, AdminStudentDirectoryClient>(client =>
-    client.Timeout = Timeout.InfiniteTimeSpan);
+services.AddScoped<IExternalTestingResultsClient, UnavailableExternalTestingResultsClient>();
+services.AddScoped<TestingResultsImportService>();
+var useDevelopmentStudentDirectory =
+    builder.Configuration.GetValue<bool>("DevelopmentStudentDirectory:Enabled");
+if (useDevelopmentStudentDirectory && !builder.Environment.IsDevelopment())
+{
+    throw new InvalidOperationException(
+        "DevelopmentStudentDirectory можно включить только в окружении Development.");
+}
+
+if (useDevelopmentStudentDirectory)
+{
+    services.Configure<DevelopmentStudentDirectoryOptions>(
+        builder.Configuration.GetSection("DevelopmentStudentDirectory"));
+    services.AddScoped<IStudentDirectoryClient, DevelopmentStudentDirectoryClient>();
+}
+else
+{
+    services.Configure<AdminStudentDirectoryOptions>(
+        builder.Configuration.GetSection("AdminStudentDirectory"));
+    services.AddHttpClient<IStudentDirectoryClient, AdminStudentDirectoryClient>(client =>
+        client.Timeout = Timeout.InfiniteTimeSpan);
+}
 services.AddEndpointsApiExplorer();
 services.AddSwaggerGen(c =>
 {
@@ -178,6 +215,7 @@ services.AddSingleton(S3StorageOptions.FromEnvironment());
 services.AddSingleton<IFileStorage, S3FileStorage>();
 services.AddScoped<ReportDocumentRepository>();
 services.AddScoped<ReportDocumentService>();
+services.AddScoped<AnalyticalReportService>();
 services.AddScoped<ScheduleDocumentRepository>();
 services.AddScoped<ScheduleDocumentService>();
 services.AddScoped<OrderRepository>();
@@ -189,6 +227,7 @@ services.AddScoped<ICurrentUserProvider, TestCurrentUserProvider>();
 services.AddScoped<IPdfGeneratorService, PdfGeneratorService>();
 
 var app = builder.Build();
+var databaseReady = false;
 try{
 var skipDatabaseMigrationsValue = Environment.GetEnvironmentVariable("SKIP_DATABASE_MIGRATIONS");
 if (!string.IsNullOrWhiteSpace(skipDatabaseMigrationsValue) &&
@@ -206,10 +245,30 @@ else
     using var scope = app.Services.CreateScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<KnowledgeTestDbContext>();
     dbContext.Database.Migrate();
+    databaseReady = true;
 }}
 catch (Exception ex)
 {
     app.Logger.LogWarning(ex, "Не удалось применить миграции базы данных при запуске приложения.");
+}
+
+if (seedDevelopmentAssessmentData)
+{
+    if (!databaseReady)
+        throw new InvalidOperationException(
+            "Нельзя добавить демо-оценки: миграции БД не были успешно применены.");
+
+    using var scope = app.Services.CreateScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<KnowledgeTestDbContext>();
+    await DevelopmentAssessmentDataSeeder.SeedLargeDemoAsync(dbContext);
+    app.Logger.LogInformation(
+        "Добавлены демо-данные: {ProgramCount} программ, {GroupCount} групп и {StudentCount} обучающихся.",
+        DevelopmentAssessmentDataSeeder.LargeDemoProgramCount,
+        DevelopmentAssessmentDataSeeder.LargeDemoProgramCount *
+            DevelopmentAssessmentDataSeeder.LargeDemoGroupsPerProgram,
+        DevelopmentAssessmentDataSeeder.LargeDemoProgramCount *
+            DevelopmentAssessmentDataSeeder.LargeDemoGroupsPerProgram *
+            DevelopmentAssessmentDataSeeder.LargeDemoStudentsPerGroup);
 }
 
 // Настройка конвейера запросов

@@ -1,5 +1,8 @@
 @baseUrl = http://localhost:5134/csh/api
 @reportId = 1
+@semesterId = 1
+@facultyId = 1
+@analyticalReportId = 1
 
 ### List reports assigned to the current faculty
 GET {{baseUrl}}/DeanDocuments/GetReports
@@ -28,3 +31,21 @@ Content-Type: application/json
 {
   "submitted": true
 }
+
+### Get available semesters and faculties for analytical reports
+GET {{baseUrl}}/LprReports/GetAnalyticalReportFilters
+
+### List analytical reports
+GET {{baseUrl}}/LprReports/GetAnalyticalReports?facultyId={{facultyId}}&semesterId={{semesterId}}
+
+### Generate a new analytical report
+POST {{baseUrl}}/LprReports/CreateAnalyticalReport
+Content-Type: application/json
+
+{
+  "semesterId": {{semesterId}},
+  "facultyId": {{facultyId}}
+}
+
+### Download an analytical report PDF
+GET {{baseUrl}}/LprReports/DownloadAnalyticalReport/{{analyticalReportId}}

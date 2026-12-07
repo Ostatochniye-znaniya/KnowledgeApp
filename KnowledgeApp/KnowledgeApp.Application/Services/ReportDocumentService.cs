@@ -43,7 +43,8 @@ public class ReportDocumentService
 
         using var upload = await PdfUpload.ReadAsync(content, fileName, declaredSize, cancellationToken);
         return await StoreUpload(
-            reportId, upload.Content, upload.FileName, ".pdf", "application/pdf", cancellationToken);
+            reportId, upload.Content, upload.FileName, ".pdf", "application/pdf",
+            [], null, cancellationToken);
     }
 
     public async Task<ReportDocumentDto> UploadDocx(
@@ -60,12 +61,16 @@ public class ReportDocumentService
             throw new DocumentConflictException("Электронный отчёт уже принят, заменить файл нельзя");
 
         using var upload = await DocxUpload.ReadAsync(content, fileName, declaredSize, cancellationToken);
+        var parsedResults = InterimAssessmentDocxParser.Parse(upload.Content);
+        upload.Content.Position = 0;
         return await StoreUpload(
             reportId,
             upload.Content,
             upload.FileName,
             ".docx",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            parsedResults.Results,
+            parsedResults.AssessmentType,
             cancellationToken);
     }
 
@@ -75,6 +80,8 @@ public class ReportDocumentService
         string fileName,
         string extension,
         string contentType,
+        IReadOnlyList<InterimAssessmentResultModel> assessmentResults,
+        string? assessmentType,
         CancellationToken cancellationToken)
     {
         var key = $"reports/{reportId}/{Guid.NewGuid():N}{extension}";
@@ -83,7 +90,8 @@ public class ReportDocumentService
         (bool Replaced, string? PreviousKey) result;
         try
         {
-            result = await _repository.AttachFile(reportId, key, fileName, DateTime.UtcNow);
+            result = await _repository.AttachFile(
+                reportId, key, fileName, DateTime.UtcNow, assessmentResults, assessmentType, cancellationToken);
         }
         catch
         {
@@ -371,6 +379,7 @@ public class ReportDocumentService
             Status = DocumentStatusInfo.Code(status),
             StatusLabel = DocumentStatusInfo.Label(status, reportWorkflow: true),
             FileName = report.FileName,
+            AssessmentType = report.AssessmentType,
             FileVersion = FileVersion(report.FileKey),
             UploadedAt = DocumentStatusInfo.AsUtc(report.UploadedAt),
             ReviewComment = report.ReviewComment,

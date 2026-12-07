@@ -7,6 +7,10 @@
   </PropertyGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="KnowledgeApp.UnitTests" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<ProjectReference Include="..\KnowledgeApp.Infrastructure\KnowledgeApp.Infrastructure.csproj" />
 	</ItemGroup>
 
