@@ -2,6 +2,8 @@ using System.Security.Claims;
 using KnowledgeApp.Application.DTOs.MockAuth;
 using KnowledgeApp.Application.DTOs.Statistics;
 using KnowledgeApp.Application.Exceptions;
+using KnowledgeApp.Domain.Enums;
+using KnowledgeApp.Domain.Planning;
 using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -33,6 +35,86 @@ public sealed class StatisticsService
                 IsSpring = IsSpring(s)
             }).ToList()
         };
+    }
+
+    public async Task<ReportSubmissionProgressDto> GetReportProgress(
+        ClaimsPrincipal user,
+        int? semesterId,
+        CancellationToken cancellationToken)
+    {
+        var scope = await ResolveScope(user, cancellationToken);
+        ValidateFilter(semesterId, "семестр");
+
+        var semesters = await _context.Semesters.AsNoTracking().ToListAsync(cancellationToken);
+        var currentDate = AcademicPeriod.MoscowToday();
+        var currentPeriod = AcademicPeriod.GetCurrentPeriod(currentDate);
+        var currentSemester = semesters.FirstOrDefault(semester => AcademicPeriod.IsCurrentSemester(
+            semester.SemesterYear, semester.SemesterPart, semester.YearPart, currentDate));
+        var selectedSemester = semesterId.HasValue
+            ? semesters.FirstOrDefault(semester => semester.Id == semesterId.Value)
+                ?? throw new DocumentNotFoundException("Семестр не найден.")
+            : currentSemester;
+        var semesterOptions = semesters
+            .OrderByDescending(semester => currentSemester is not null && semester.Id == currentSemester.Id)
+            .ThenByDescending(semester => semester.SemesterYear)
+            .ThenByDescending(semester => semester.SemesterPart)
+            .Select(semester => new StatisticsSemesterOptionDto
+            {
+                Id = semester.Id,
+                Label = currentSemester is not null && semester.Id == currentSemester.Id
+                    ? AcademicPeriod.FormatCurrentSemesterLabel(currentDate)
+                    : AcademicPeriod.FormatSemester(semester.SemesterYear, semester.SemesterPart),
+                IsSpring = IsSpring(semester)
+            })
+            .ToList();
+        var result = new ReportSubmissionProgressDto
+        {
+            Semesters = semesterOptions,
+            CurrentSemesterId = currentSemester?.Id,
+            CurrentSemesterLabel = AcademicPeriod.FormatCurrentSemesterLabel(currentDate),
+            SemesterId = selectedSemester?.Id,
+            SemesterLabel = selectedSemester is null
+                ? null
+                : semesterOptions.Single(option => option.Id == selectedSemester.Id).Label
+        };
+        if (selectedSemester is null)
+            return result;
+
+        var profiles = await _context.StudyPrograms.AsNoTracking()
+            .Where(program => program.Department != null &&
+                (scope.FacultyId == null || program.Department.FacultyId == scope.FacultyId) &&
+                (scope.DepartmentId == null || program.DepartmentId == scope.DepartmentId))
+            .Select(program => new
+            {
+                program.Id,
+                FacultyId = program.Department!.FacultyId
+            })
+            .ToListAsync(cancellationToken);
+        result.ExpectedReports = ReportProgressCalculations.CalculateExpectedReports(
+            profiles.Select(profile => new ReportProgressProfile(profile.Id, profile.FacultyId)),
+            new PlanningSemester(selectedSemester.Id, selectedSemester.SemesterYear, selectedSemester.SemesterPart));
+
+        var reportStates = await (
+                from testing in _context.Testings.AsNoTracking()
+                join report in _context.Reports.AsNoTracking()
+                    on testing.ReportId equals (int?)report.Id
+                where testing.SemesterId == selectedSemester.Id
+                    && report.FilePath != null
+                    && report.FilePath != ""
+                    && (scope.FacultyId == null ||
+                        testing.Group!.StudyProgram!.Department!.FacultyId == scope.FacultyId)
+                    && (scope.DepartmentId == null ||
+                        testing.Group!.StudyProgram!.DepartmentId == scope.DepartmentId)
+                select new { report.Id, report.Status })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var distinctReports = reportStates
+            .GroupBy(report => report.Id)
+            .Select(group => group.First())
+            .ToList();
+        result.SubmittedReports = distinctReports.Count;
+        result.SignedReports = distinctReports.Count(report => report.Status == DocumentStatus.Signed);
+        return result;
     }
 
     public async Task<StatisticsSummaryDto> GetSummary(

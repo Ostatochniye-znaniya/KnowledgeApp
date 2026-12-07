@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using KnowledgeApp.API.Seeding;
+using KnowledgeApp.Application.Services;
 using KnowledgeApp.Domain.Enums;
 using KnowledgeApp.Infrastructure.Entities;
 using KnowledgeApp.Infrastructure.Storage;
@@ -24,6 +25,43 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
     public AnalyticalReportApiTests(KnowledgeAppFactory factory, MinioFixture minio) : base(factory)
     {
         _minio = minio;
+    }
+
+    [Fact]
+    public async Task GetAnalyticalReportFilters_OffersCurrentSemesterWithoutData()
+    {
+        var currentSemesterId = await EnsureCurrentSemesterExists();
+
+        using var response = await Client.GetAsync("LprReports/GetAnalyticalReportFilters");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var filters = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(currentSemesterId, filters.GetProperty("currentSemesterId").GetInt32());
+        Assert.Contains(filters.GetProperty("semesters").EnumerateArray(),
+            option => option.GetProperty("value").GetString() == currentSemesterId.ToString());
+    }
+
+    [Fact]
+    public async Task CreateReport_GeneratesPartialPdfWhenSemesterHasNoResults()
+    {
+        var currentSemesterId = await EnsureCurrentSemesterExists();
+        using var client = await CreateAuthedClientWithMinio();
+
+        using var createResponse = await client.PostAsJsonAsync("LprReports/CreateAnalyticalReport", new
+        {
+            semesterId = currentSemesterId
+        });
+
+        Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, created.GetProperty("groupCount").GetInt32());
+        Assert.Equal(0, created.GetProperty("studentCount").GetInt32());
+
+        using var downloadResponse = await client.GetAsync(
+            $"LprReports/DownloadAnalyticalReport/{created.GetProperty("id").GetInt32()}");
+        Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
+        var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
+        Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(pdf, 0, 5));
     }
 
     [Fact]
@@ -200,6 +238,32 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
                    new iText.Kernel.Pdf.PdfDocument(new iText.Kernel.Pdf.PdfWriter(stream))))
             document.Add(new iText.Layout.Element.Paragraph(marker));
         return stream.ToArray();
+    }
+
+    private async Task<int> EnsureCurrentSemesterExists()
+    {
+        var currentDate = AcademicPeriod.MoscowToday();
+        var (semesterPart, academicYearStart) = AcademicPeriod.GetCurrentPeriod(currentDate);
+        var semesterYear = academicYearStart + (semesterPart == 1 ? 1 : 0);
+        var yearPart = semesterPart == 1 ? 2 : 1;
+
+        await using var db = Factory.CreateDbContext();
+        var semesters = await db.Semesters.ToListAsync();
+        var semester = semesters.FirstOrDefault(item => AcademicPeriod.IsCurrentSemester(
+            item.SemesterYear, item.SemesterPart, item.YearPart, currentDate));
+        if (semester is not null)
+            return semester.Id;
+
+        var id = (semesters.Max(item => (int?)item.Id) ?? 0) + 1;
+        db.Semesters.Add(new Semester
+        {
+            Id = id,
+            SemesterYear = semesterYear,
+            SemesterPart = semesterPart,
+            YearPart = yearPart
+        });
+        await db.SaveChangesAsync();
+        return id;
     }
 
     private async Task<HttpClient> CreateAuthedClientWithMinio()

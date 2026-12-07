@@ -40,6 +40,14 @@ public sealed class AnalyticalReportService
     public async Task<AnalyticalReportFilterOptionsDto> GetFilterOptions(
         CancellationToken cancellationToken)
     {
+        var currentDate = AcademicPeriod.MoscowToday();
+        var currentPeriod = AcademicPeriod.GetCurrentPeriod(currentDate);
+        var currentSemester = (await _context.Semesters.AsNoTracking()
+                .Where(item => item.SemesterPart == currentPeriod.SemesterPart)
+                .ToListAsync(cancellationToken))
+            .FirstOrDefault(item => AcademicPeriod.IsCurrentSemester(
+                item.SemesterYear, item.SemesterPart, item.YearPart, currentDate));
+
         var availableData = GetAvailableDataQuery();
 
         var candidates = await availableData
@@ -51,11 +59,13 @@ public sealed class AnalyticalReportService
             .ToListAsync(cancellationToken);
 
         var reportSemesterIds = await _context.AnalyticalReportDocuments.AsNoTracking()
+            .Where(item => item.FacultyId == null)
             .Select(item => item.SemesterId)
             .Distinct()
             .ToListAsync(cancellationToken);
         var semesterIds = candidates.Select(item => item.SemesterId)
             .Concat(reportSemesterIds)
+            .Concat(currentSemester is null ? Enumerable.Empty<int>() : new[] { currentSemester.Id })
             .Distinct()
             .ToList();
         var semesters = await _context.Semesters.AsNoTracking()
@@ -65,13 +75,18 @@ public sealed class AnalyticalReportService
         return new AnalyticalReportFilterOptionsDto
         {
             Semesters = semesters
-                .OrderByDescending(item => item.SemesterYear)
+                .OrderByDescending(item => currentSemester is not null && item.Id == currentSemester.Id)
+                .ThenByDescending(item => item.SemesterYear)
                 .ThenByDescending(item => item.SemesterPart)
                 .Select(item => new FilterOptionDto
                 {
                     Value = item.Id.ToString(),
-                    Label = PeriodLabel(item.SemesterYear, item.SemesterPart, item.YearPart)
-                }).ToList()
+                    Label = currentSemester is not null && item.Id == currentSemester.Id
+                        ? AcademicPeriod.FormatCurrentSemesterLabel(currentDate)
+                        : PeriodLabel(item.SemesterYear, item.SemesterPart, item.YearPart)
+                }).ToList(),
+            CurrentSemesterId = currentSemester?.Id,
+            CurrentSemesterLabel = AcademicPeriod.FormatCurrentSemesterLabel(currentDate)
         };
     }
 
@@ -132,8 +147,6 @@ public sealed class AnalyticalReportService
             if (sourceDocument is not null)
                 return ToDto(sourceDocument, facultyName, PeriodLabel(
                     semester.SemesterYear, semester.SemesterPart, semester.YearPart));
-
-            throw new DocumentValidationException("За выбранный семестр нет данных для сводного отчёта.");
         }
 
         var createdAt = DateTime.UtcNow;

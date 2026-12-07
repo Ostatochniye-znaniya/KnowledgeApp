@@ -22,6 +22,18 @@ public sealed class StatisticsSummaryDto
     public List<FacultyStatisticsDto> Faculties { get; set; } = [];
 }
 
+public sealed class ReportSubmissionProgressDto
+{
+    public List<StatisticsSemesterOptionDto> Semesters { get; set; } = [];
+    public int? CurrentSemesterId { get; set; }
+    public string CurrentSemesterLabel { get; set; } = string.Empty;
+    public int? SemesterId { get; set; }
+    public string? SemesterLabel { get; set; }
+    public int ExpectedReports { get; set; }
+    public int SubmittedReports { get; set; }
+    public int SignedReports { get; set; }
+}
+
 public abstract class StatisticsCountsDto
 {
     public int GroupCount { get; set; }

@@ -39,6 +39,48 @@ public class StatisticsApiTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task GetReportProgress_CountsSubmittedAndSignedReportsForSemester()
+    {
+        await using (var db = Factory.CreateDbContext())
+        {
+            var signedReport = new Report
+            {
+                FilePath = "test-reports/signed.pdf",
+                Status = DocumentStatus.Signed
+            };
+            var submittedReport = new Report
+            {
+                FilePath = "test-reports/pending.pdf",
+                Status = DocumentStatus.Pending
+            };
+            db.Testings.AddRange(
+                new Testing
+                {
+                    GroupId = TestSeed.WebGroupId,
+                    SemesterId = TestSeed.CurrentSemesterId,
+                    Report = signedReport
+                },
+                new Testing
+                {
+                    GroupId = TestSeed.WebGroupId,
+                    SemesterId = TestSeed.CurrentSemesterId,
+                    Report = submittedReport
+                });
+            await db.SaveChangesAsync();
+        }
+
+        using var response = await Client.GetAsync(
+            $"Statistics/GetReportProgress?semesterId={TestSeed.CurrentSemesterId}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var progress = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(TestSeed.CurrentSemesterId, progress.GetProperty("semesterId").GetInt32());
+        Assert.Equal(8, progress.GetProperty("expectedReports").GetInt32());
+        Assert.Equal(2, progress.GetProperty("submittedReports").GetInt32());
+        Assert.Equal(1, progress.GetProperty("signedReports").GetInt32());
+    }
+
+    [Fact]
     public async Task GetSummary_EmptySemester_IncludesGroupsWithoutTestings()
     {
         using var response = await Client.GetAsync(

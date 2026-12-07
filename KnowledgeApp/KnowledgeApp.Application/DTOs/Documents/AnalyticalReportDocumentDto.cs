@@ -15,4 +15,6 @@ public sealed record AnalyticalReportDocumentDto(
 public sealed class AnalyticalReportFilterOptionsDto
 {
     public List<FilterOptionDto> Semesters { get; init; } = [];
+    public int? CurrentSemesterId { get; init; }
+    public string CurrentSemesterLabel { get; init; } = string.Empty;
 }
