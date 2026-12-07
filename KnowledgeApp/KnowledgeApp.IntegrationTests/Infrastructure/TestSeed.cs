@@ -4,8 +4,8 @@ using KnowledgeApp.Infrastructure.Entities;
 namespace KnowledgeApp.IntegrationTests.Infrastructure;
 
 /// <summary>
-/// Минимальный набор справочников по образцу DbBackups/seed_data_updated.sql.
-/// Id пользователей совпадают с Id MOCK-пользователей (MockAuthService).
+/// Minimal reference data matching DbBackups/seed_data_updated.sql.
+/// User ids match MOCK users (MockAuthService).
 /// </summary>
 public static class TestSeed
 {
@@ -26,6 +26,8 @@ public static class TestSeed
     public const int LprUserId = 2;
     public const int HodUserId = 3;
     public const int TeacherUserId = 4;
+    public const int RodUserId = 5;
+    public const int DepartmentResponsibleUserId = 6;
 
     public static readonly (int Id, string Name)[] Roles =
     {
@@ -75,13 +77,17 @@ public static class TestSeed
             NewUser(AdminUserId, "Админов Админ Админович", "admin.mock@mospolytech.ru", IctDepartmentId),
             NewUser(LprUserId, "Решалов Пётр Иванович", "lpr.mock@mospolytech.ru", IctDepartmentId),
             NewUser(HodUserId, "Заведующий Иван Петрович", "hod.mock@mospolytech.ru", SmartDepartmentId),
-            NewUser(TeacherUserId, "Преподавателев Олег Сергеевич", "teacher.mock@mospolytech.ru", SmartDepartmentId));
+            NewUser(TeacherUserId, "Преподавателев Олег Сергеевич", "teacher.mock@mospolytech.ru", SmartDepartmentId),
+            NewUser(RodUserId, "Деканов Олег Игоревич", "rod.mock@mospolytech.ru", IctDepartmentId),
+            NewUser(DepartmentResponsibleUserId, "Ответственный Сергей Павлович", "resp.mock@mospolytech.ru", SmartDepartmentId));
 
         db.UserRoles.AddRange(
             new UserRole { UserId = AdminUserId, RoleId = 1 },
             new UserRole { UserId = LprUserId, RoleId = 2 },
             new UserRole { UserId = HodUserId, RoleId = 3 },
-            new UserRole { UserId = TeacherUserId, RoleId = 4 });
+            new UserRole { UserId = TeacherUserId, RoleId = 4 },
+            new UserRole { UserId = RodUserId, RoleId = 5 },
+            new UserRole { UserId = DepartmentResponsibleUserId, RoleId = 6 });
 
         await db.SaveChangesAsync();
     }

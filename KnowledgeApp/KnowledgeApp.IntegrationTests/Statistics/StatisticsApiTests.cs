@@ -1,23 +1,20 @@
-using System.Security.Claims;
-using System.Text.Encodings.Web;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using KnowledgeApp.Domain.Enums;
 using KnowledgeApp.Infrastructure.Entities;
 using KnowledgeApp.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using KnowledgeApp.Application.Interfaces;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 
 namespace KnowledgeApp.IntegrationTests.Statistics;
 
 /// <summary>
-/// Контракт статистики для фронта: /Statistics/GetFilters, GetSummary, GetDepartmentDetails.
+/// Statistics API contract: /Statistics/GetFilters, GetSummary, GetDepartmentDetails.
+/// Auth via ICurrentUserProvider cookie (auth/me), same as Schedule/Report tests.
 /// </summary>
 public class StatisticsApiTests : IntegrationTestBase
 {
@@ -170,20 +167,18 @@ public class StatisticsApiTests : IntegrationTestBase
     [Fact]
     public async Task GetDepartmentDetails_WithoutDepartment_ReturnsBadRequest()
     {
-        // Университетский доступ требует явного выбора кафедры для детализации.
         using var response = await Client.GetAsync(
             $"Statistics/GetDepartmentDetails?semesterId={TestSeed.CurrentSemesterId}&departmentId=0");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
-
     [Theory]
     [InlineData("Lpr")]
     [InlineData("Admin")]
     public async Task UniversityRoles_IgnoreOwnOrganizationalIdsButHonorExplicitFilters(string role)
     {
-        Client.DefaultRequestHeaders.Add("X-Mock-Role", role);
+        await AuthenticateAsAsync(role);
         var summary = await Client.GetFromJsonAsync<JsonElement>("Statistics/GetSummary");
         Assert.Equal(new[] { TestSeed.ItFacultyId, TestSeed.BasicFacultyId },
             summary.GetProperty("faculties").EnumerateArray().Select(f => f.GetProperty("id").GetInt32()).Order().ToArray());
@@ -197,7 +192,7 @@ public class StatisticsApiTests : IntegrationTestBase
     [Fact]
     public async Task Dean_SeesAllOwnFacultyDepartmentsAndCannotExpandWithQuery()
     {
-        Client.DefaultRequestHeaders.Add("X-Mock-Role", "Rod");
+        await AuthenticateAsAsync("Rod");
         var summary = await Client.GetFromJsonAsync<JsonElement>(
             $"Statistics/GetSummary?facultyId={TestSeed.BasicFacultyId}");
         var faculty = Assert.Single(summary.GetProperty("faculties").EnumerateArray());
@@ -214,11 +209,11 @@ public class StatisticsApiTests : IntegrationTestBase
 
     [Theory]
     [InlineData("Hod")]
-    [InlineData("DepartmentResponsible")]
+    [InlineData("department_responsible")]
     [InlineData("Teacher")]
     public async Task DepartmentRoles_CannotExpandScopeWithQuery(string role)
     {
-        Client.DefaultRequestHeaders.Add("X-Mock-Role", role);
+        await AuthenticateAsAsync(role);
         var summary = await Client.GetFromJsonAsync<JsonElement>(
             $"Statistics/GetSummary?facultyId={TestSeed.BasicFacultyId}&departmentId={TestSeed.FbkDepartmentId}");
         var faculty = Assert.Single(summary.GetProperty("faculties").EnumerateArray());
@@ -233,19 +228,23 @@ public class StatisticsApiTests : IntegrationTestBase
     [Theory]
     [InlineData("Rod")]
     [InlineData("Hod")]
-    public async Task MissingOrganizationalClaims_ReturnForbiddenEvenWithQueryIds(string role)
+    public async Task MissingOrganizationalIds_ReturnForbiddenEvenWithQueryIds(string role)
     {
-        using var application = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.AddAuthentication(options =>
+        using var application = Factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
             {
-                options.DefaultAuthenticateScheme = StatisticsClaimsHandler.Scheme;
-                options.DefaultChallengeScheme = StatisticsClaimsHandler.Scheme;
-            }).AddScheme<AuthenticationSchemeOptions, StatisticsClaimsHandler>(StatisticsClaimsHandler.Scheme, _ => { })));
-        using var client = application.CreateClient(new WebApplicationFactoryClientOptions
+                services.RemoveAll<ICurrentUserProvider>();
+                services.AddSingleton<ICurrentUserProvider>(new FixedCurrentUser(
+                    userId: role == "Rod" ? TestSeed.RodUserId : TestSeed.HodUserId,
+                    facultyId: null,
+                    departmentId: null));
+            }));
+        using var client = application.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
         {
-            BaseAddress = new Uri($"http://localhost{KnowledgeAppFactory.PathBase}/")
+            BaseAddress = new Uri($"http://localhost{KnowledgeAppFactory.PathBase}/"),
+            HandleCookies = true
         });
-        client.DefaultRequestHeaders.Add("X-Statistics-Test-Role", role);
+        // Seed + role cookie not required: provider is fixed; still need DB seeded via factory reset already done.
         using var summary = await client.GetAsync(
             $"Statistics/GetSummary?facultyId={TestSeed.ItFacultyId}&departmentId={TestSeed.IiitDepartmentId}");
         Assert.Equal(HttpStatusCode.Forbidden, summary.StatusCode);
@@ -326,20 +325,6 @@ public class StatisticsApiTests : IntegrationTestBase
             AssertTreeCounts(child, next);
     }
 
-    public sealed class StatisticsClaimsHandler : AuthenticationHandler<AuthenticationSchemeOptions>
-    {
-        public new const string Scheme = "StatisticsClaims";
-
-        public StatisticsClaimsHandler(IOptionsMonitor<AuthenticationSchemeOptions> options,
-            ILoggerFactory logger, UrlEncoder encoder) : base(options, logger, encoder) { }
-
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
-        {
-            var role = Request.Headers["X-Statistics-Test-Role"].ToString();
-            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], Scheme));
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme)));
-        }
-    }
     private async Task SeedStatisticsDataAsync(bool requiresPaperReports)
     {
         await using var db = Factory.CreateDbContext();
@@ -400,6 +385,13 @@ public class StatisticsApiTests : IntegrationTestBase
     private static void AssertFields(JsonElement item, params string[] fields)
     {
         foreach (var field in fields)
-            Assert.True(item.TryGetProperty(field, out _), $"В ответе нет поля «{field}»: {item}");
+            Assert.True(item.TryGetProperty(field, out _), $"Missing field «{field}»: {item}");
+    }
+
+    private sealed class FixedCurrentUser(int? userId, int? facultyId, int? departmentId) : ICurrentUserProvider
+    {
+        public int? UserId { get; } = userId;
+        public int? FacultyId { get; } = facultyId;
+        public int? DepartmentId { get; } = departmentId;
     }
 }
