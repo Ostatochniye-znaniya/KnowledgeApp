@@ -53,7 +53,7 @@ CodeCoverage/
 TestResult.xml
 nunit-*.xml
 
-# Файлы сборки и бинарники
+# Ð¤Ð°Ð¹Ð»Ñ‹ ÑÐ±Ð¾Ñ€ÐºÐ¸ Ð¸ Ð±Ð¸Ð½Ð°Ñ€Ð½Ð¸ÐºÐ¸
 *.exe
 *.dll
 *.pdb
@@ -67,13 +67,13 @@ nunit-*.xml
 *.VC.db
 *.VC.VC.opendb
 
-# Логи и временные файлы
+# Ð›Ð¾Ð³Ð¸ Ð¸ Ð²Ñ€ÐµÐ¼ÐµÐ½Ð½Ñ‹Ðµ Ñ„Ð°Ð¹Ð»Ñ‹
 *.log
 *.tlog
 *.tmp
 *.temp
 
-# Настройки IDE
+# ÐÐ°ÑÑ‚Ñ€Ð¾Ð¹ÐºÐ¸ IDE
 .vs/
 .idea/
 .vscode/
@@ -86,3 +86,8 @@ Deploy/.env
 # Результаты тестов и отчёты покрытия
 TestResults/
 CoverageReport/
+
+# Деплой: состояние и временные файлы
+.deploy/
+deploy-package/
+deploy.tar.gz

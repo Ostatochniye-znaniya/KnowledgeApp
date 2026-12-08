@@ -1,13 +1,31 @@
-.git
-.vs
-.idea
-.env
-.env.*
+# Контекст сборки — корень репозитория. Всё, что не нужно компилятору,
+# исключаем: иначе контекст раздувается до сотен мегабайт (bin/obj/.git),
+# а docker build шлёт его на демон при каждой сборке.
+
+**/.git
+**/.github
 **/bin
 **/obj
 **/node_modules
+**/.vs
+**/.idea
+**/.vscode
 **/*.user
 **/*.suo
 artifacts
+
+# Бекапы и сиды БД не нужны для сборки образа
 DbBackups
+seed_employees.sql
+*.md
 docs
+
+# Секреты не должны попадать в образ
+.env
+.env.*
+!.env.example
+
+Dockerfile
+docker-compose*.yml
+deploy.sh
+Makefile
