@@ -139,8 +139,10 @@ jobs:
           cp -r KnowledgeApp deploy-package/
           [ -f ".env.example" ] && cp .env.example deploy-package/ || true
 
-          # .env собирается из секретов/переменных репозитория
-          cat > deploy-package/.env <<EOF
+          # .env собирается из секретов/переменных репозитория.
+          # Кавычки в 'EOF' обязательны: иначе bash раскрывает $ в паролях
+          # (при set -u это падало с "unbound variable").
+          cat > deploy-package/.env <<'EOF'
           PROJECT_NAME=${{ env.PROJECT_NAME }}
           ENVIRONMENT=${{ steps.vars.outputs.environment }}
           NODE_ENV=${{ steps.vars.outputs.environment }}
@@ -169,7 +171,9 @@ jobs:
           cd ..
 
           echo "✅ deploy.tar.gz: $(du -h deploy.tar.gz | cut -f1)"
-          tar -tzf deploy.tar.gz | head -20
+          # sed вместо head: head закрывает пайп и tar падает с SIGPIPE
+          # (при pipefail это валит весь шаг).
+          tar -tzf deploy.tar.gz | sed -n '1,20p'
 
       - name: Upload package to server
         if: env.DEPLOY_ACTION == 'deploy'
