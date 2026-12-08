@@ -214,6 +214,16 @@ app.MapControllerRoute(
     name: "default",
     pattern: "{controller=Schedule}/{action=Index}/{id?}");
 
+// Health-эндпоинт для Docker healthcheck и deploy.sh (`compose up --wait`).
+// Намеренно без авторизации и без обращения к БД: проверяем, что процесс
+// поднялся и принимает HTTP, а не что база доступна (иначе деплой будет
+// висеть на перезапуске MySQL).
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "ok",
+    timestamp = DateTimeOffset.UtcNow
+}));
+
 // Маршрутизация для API контроллеров
 app.MapControllers();
 

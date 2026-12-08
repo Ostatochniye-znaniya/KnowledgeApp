@@ -1,6 +1,7 @@
 services:
   api:
     container_name: knowledgeapp-api
+    image: ${APP_IMAGE:-knowledgeapp-api:local}
     build:
       context: ../
       dockerfile: Deploy/Dockerfile
@@ -21,6 +22,12 @@ services:
       MAX_UPLOAD_SIZE_MB: "${MAX_UPLOAD_SIZE_MB:-20}"
       TEST_FACULTY_ID: "${TEST_FACULTY_ID:-1}"
     restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 40s
   minio:
     container_name: minio
     # minio/minio убрали с Docker Hub, это сборка того же MinIO

@@ -1,10 +1,18 @@
-name: Universal Deploy
+name: Deploy backend
+
+# Деплой устроен так:
+#   1. CI собирает deploy.tar.gz (исходники + compose + .env) и кладёт на сервер.
+#   2. На сервере deploy.sh собирает образ в изолированной директории и
+#      переключает ТОЛЬКО контейнер api (db/minio не трогаются), дожидаясь
+#      healthcheck. Если что-то пошло не так — автоматический откат.
+#   3. После деплоя проверяется HTTP-доступность API через nginx и снимается
+#      диагностика при падении.
+#
+# Ручной запуск с action=rollback возвращает предыдущий образ и конфиг.
 
 on:
   push:
-    branches:
-      - main
-      - develop
+    branches: [main, develop]
   workflow_dispatch:
     inputs:
       environment:
@@ -12,280 +20,266 @@ on:
         required: true
         default: 'dev'
         type: choice
-        options:
-          - dev
-          - prod
+        options: [dev, prod]
       action:
         description: 'Action to perform'
         required: true
         default: 'deploy'
         type: choice
-        options:
-          - deploy
-          - rollback
+        options: [deploy, rollback]
 
 env:
   PROJECT_NAME: ${{ github.event.repository.name }}
-  DOCKER_COMPOSE_VERSION: '2.23.0'
-  # Окружение: ручной запуск - берём из input, push - по ветке (main = prod)
+  DEPLOY_ACTION: ${{ github.event.inputs.action || 'deploy' }}
+  # Окружение: ручной запуск — из input, push — по ветке (main = prod)
   IS_PROD: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod') || (github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
 
-# Деплои одного окружения идут по очереди, dev и prod не мешают друг другу
+# Деплои одного окружения идут строго по очереди; dev и prod друг другу не мешают.
 concurrency:
-  group: deploy-${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod') || (github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main') && 'prod' || 'dev' }}
+  group: deploy-backend-${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod') || (github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'prod' || 'dev' }}
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     environment: ${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prod') || (github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'production' || 'development' }}
 
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v3
-      with:
-        fetch-depth: 0
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
-    - name: Set deployment variables
-      id: vars
-      run: |
-        if [[ "$IS_PROD" == "true" ]]; then
-          ENVIRONMENT="prod"
-          SERVER_HOST="${{ vars.PROD_SERVER_HOST }}"
-          SERVER_USER="${{ vars.PROD_SERVER_USER }}"
-          SERVER_PORT="${{ vars.PROD_SERVER_PORT }}"
-          PROJECT_DIR="${{ vars.PROD_PROJECT_DIR }}"
-          COMPOSE_FILE="docker-compose.yml"
-          NETWORK_NAME="${{ vars.PROD_NETWORK_NAME }}"
-          [ -z "$NETWORK_NAME" ] && NETWORK_NAME="app-network-prod"
-          DEFAULT_DIR="/home/oz-admin/csh/frontend"
-        else
-          ENVIRONMENT="dev"
-          SERVER_HOST="${{ vars.DEV_SERVER_HOST }}"
-          SERVER_USER="${{ vars.DEV_SERVER_USER }}"
-          SERVER_PORT="${{ vars.DEV_SERVER_PORT }}"
-          PROJECT_DIR="${{ vars.DEV_PROJECT_DIR }}"
-          COMPOSE_FILE="docker-compose.dev.yml"
-          NETWORK_NAME="${{ vars.DEV_NETWORK_NAME }}"
-          [ -z "$NETWORK_NAME" ] && NETWORK_NAME="app-network-dev"
-          DEFAULT_DIR="/home/oz-admin/csh/frontend-dev"
-        fi
+      - name: Set deployment variables
+        id: vars
+        run: |
+          if [ "$IS_PROD" = "true" ]; then
+            ENVIRONMENT="prod"
+            SERVER_HOST="${{ vars.PROD_SERVER_HOST }}"
+            SERVER_USER="${{ vars.PROD_SERVER_USER }}"
+            SERVER_PORT="${{ vars.PROD_SERVER_PORT }}"
+            PROJECT_DIR="${{ vars.PROD_PROJECT_DIR }}"
+            COMPOSE_FILE="docker-compose.yml"
+            NETWORK_NAME="${{ vars.PROD_NETWORK_NAME }}"
+            DEFAULT_DIR="/home/oz-admin/csh/backend"
+          else
+            ENVIRONMENT="dev"
+            SERVER_HOST="${{ vars.DEV_SERVER_HOST }}"
+            SERVER_USER="${{ vars.DEV_SERVER_USER }}"
+            SERVER_PORT="${{ vars.DEV_SERVER_PORT }}"
+            PROJECT_DIR="${{ vars.DEV_PROJECT_DIR }}"
+            COMPOSE_FILE="docker-compose.dev.yml"
+            NETWORK_NAME="${{ vars.DEV_NETWORK_NAME }}"
+            DEFAULT_DIR="/home/oz-admin/csh/backend-dev"
+          fi
 
-        if [ -z "$SERVER_HOST" ]; then
-          echo "❌ Error: SERVER_HOST is empty for $ENVIRONMENT environment"
-          exit 1
-        fi
+          if [ -z "$NETWORK_NAME" ]; then NETWORK_NAME="app-network-$ENVIRONMENT"; fi
+          if [ -z "$SERVER_PORT" ]; then SERVER_PORT="22"; fi
+          if [ -z "$PROJECT_DIR" ]; then PROJECT_DIR="$DEFAULT_DIR"; fi
 
-        if [ -z "$SERVER_USER" ]; then
-          echo "❌ Error: SERVER_USER is empty for $ENVIRONMENT environment"
-          exit 1
-        fi
+          # Раньше дефолтом для backend был /home/oz-admin/csh/frontend —
+          # деплой бэкенда мог затереть каталог фронтенда. Теперь дефолт
+          # соответствует проекту, а при отсутствии переменной падаем сразу.
+          if [ -z "$SERVER_HOST" ]; then
+            echo "::error::SERVER_HOST не задан для окружения $ENVIRONMENT"
+            exit 1
+          fi
+          if [ -z "$SERVER_USER" ]; then
+            echo "::error::SERVER_USER не задан для окружения $ENVIRONMENT"
+            exit 1
+          fi
 
-        [ -z "$SERVER_PORT" ] && SERVER_PORT="22"
-        [ -z "$PROJECT_DIR" ] && PROJECT_DIR="$DEFAULT_DIR"
+          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
+          echo "server_host=$SERVER_HOST" >> "$GITHUB_OUTPUT"
+          echo "server_user=$SERVER_USER" >> "$GITHUB_OUTPUT"
+          echo "server_port=$SERVER_PORT" >> "$GITHUB_OUTPUT"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "network_name=$NETWORK_NAME" >> "$GITHUB_OUTPUT"
+          echo "compose_file=$COMPOSE_FILE" >> "$GITHUB_OUTPUT"
+          echo "app_image=knowledgeapp-api:${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "health_url=http://$SERVER_HOST/csh/api/health" >> "$GITHUB_OUTPUT"
 
-        echo "environment=$ENVIRONMENT" >> $GITHUB_OUTPUT
-        echo "server_host=$SERVER_HOST" >> $GITHUB_OUTPUT
-        echo "server_user=$SERVER_USER" >> $GITHUB_OUTPUT
-        echo "server_port=$SERVER_PORT" >> $GITHUB_OUTPUT
-        echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
-        echo "network_name=$NETWORK_NAME" >> $GITHUB_OUTPUT
-        echo "compose_file=$COMPOSE_FILE" >> $GITHUB_OUTPUT
+          echo "=== Конфигурация деплоя ==="
+          echo "Окружение:   $ENVIRONMENT"
+          echo "Действие:    $DEPLOY_ACTION"
+          echo "Сервер:      $SERVER_USER@$SERVER_HOST:$SERVER_PORT"
+          echo "Каталог:     $PROJECT_DIR"
+          echo "Compose:     $COMPOSE_FILE"
+          echo "Сеть:        $NETWORK_NAME"
+          echo "Образ:       knowledgeapp-api:${GITHUB_SHA::12}"
+          echo "==========================="
 
-        echo "=== Deployment Configuration ==="
-        echo "Environment: $ENVIRONMENT"
-        echo "Server: $SERVER_USER@$SERVER_HOST:$SERVER_PORT"
-        echo "Project directory: $PROJECT_DIR"
-        echo "Compose file: $COMPOSE_FILE"
-        echo "Network name: $NETWORK_NAME"
-        echo "================================"
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ steps.vars.outputs.environment == 'prod' && secrets.PROD_SSH_KEY || secrets.DEV_SSH_KEY }}
 
-    - name: Setup SSH agent
-      uses: webfactory/ssh-agent@v0.8.0
-      with:
-        ssh-private-key: ${{ steps.vars.outputs.environment == 'prod' && secrets.PROD_SSH_KEY || secrets.DEV_SSH_KEY }}
+      - name: Prepare deployment package
+        if: env.DEPLOY_ACTION == 'deploy'
+        run: |
+          set -euo pipefail
+          mkdir -p deploy-package
 
-    - name: Prepare deployment package
-      run: |
-        mkdir -p deploy-package
+          COMPOSE_FILE="${{ steps.vars.outputs.compose_file }}"
 
-        COMPOSE_FILE="${{ steps.vars.outputs.compose_file }}"
-
-        echo "📦 Copying project files..."
-
-        cp $COMPOSE_FILE deploy-package/
-        echo "✅ Copied $COMPOSE_FILE"
-
-        if [ -f "deploy.sh" ]; then
+          echo "📦 Копирование файлов..."
+          cp "$COMPOSE_FILE" deploy-package/
           cp deploy.sh deploy-package/
-          echo "✅ Copied deploy.sh"
-        fi
-
-        if [ -f ".env.example" ]; then
-          cp .env.example deploy-package/
-          echo "✅ Copied .env.example"
-        fi
-
-        if [ -d "DbBackups" ]; then
-          cp -r DbBackups deploy-package/
-          echo "✅ Copied DbBackups directory"
-        fi
-
-        if [ -d "Deploy" ]; then
           cp -r Deploy deploy-package/
-          echo "✅ Copied Deploy directory"
-        fi
-
-        if [ -d "KnowledgeApp" ]; then
           cp -r KnowledgeApp deploy-package/
-          echo "✅ Copied KnowledgeApp directory"
-        fi
+          [ -f ".env.example" ] && cp .env.example deploy-package/ || true
 
-        cat > deploy-package/.env << 'EOF'
-        PROJECT_NAME=${{ env.PROJECT_NAME }}
-        ENVIRONMENT=${{ steps.vars.outputs.environment }}
-        NODE_ENV=${{ steps.vars.outputs.environment }}
-        NETWORK_NAME=${{ steps.vars.outputs.network_name }}
-        DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-        DB_NAME=${{ secrets.DB_NAME }}
-        DB_USER=${{ secrets.DB_USER }}
-        CORS_ALLOWED_ORIGINS=${{ secrets.CORS_ALLOWED_ORIGINS }}
-        S3_ACCESS_KEY=${{ secrets.S3_ACCESS_KEY }}
-        S3_SECRET_KEY=${{ secrets.S3_SECRET_KEY }}
-        S3_BUCKET=${{ vars.S3_BUCKET || 'knowledgeapp-documents' }}
-        MAX_UPLOAD_SIZE_MB=${{ vars.MAX_UPLOAD_SIZE_MB || '20' }}
-        TEST_FACULTY_ID=${{ vars.TEST_FACULTY_ID || '1' }}
-        TEST_DEPARTMENT_ID=${{ vars.TEST_DEPARTMENT_ID || '4' }}
-        EOF
+          # .env собирается из секретов/переменных репозитория
+          cat > deploy-package/.env <<EOF
+          PROJECT_NAME=${{ env.PROJECT_NAME }}
+          ENVIRONMENT=${{ steps.vars.outputs.environment }}
+          NODE_ENV=${{ steps.vars.outputs.environment }}
+          NETWORK_NAME=${{ steps.vars.outputs.network_name }}
+          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+          DB_NAME=${{ secrets.DB_NAME }}
+          DB_USER=${{ secrets.DB_USER }}
+          CORS_ALLOWED_ORIGINS=${{ secrets.CORS_ALLOWED_ORIGINS }}
+          S3_ACCESS_KEY=${{ secrets.S3_ACCESS_KEY }}
+          S3_SECRET_KEY=${{ secrets.S3_SECRET_KEY }}
+          S3_BUCKET=${{ vars.S3_BUCKET || 'knowledgeapp-documents' }}
+          MAX_UPLOAD_SIZE_MB=${{ vars.MAX_UPLOAD_SIZE_MB || '20' }}
+          TEST_FACULTY_ID=${{ vars.TEST_FACULTY_ID || '1' }}
+          TEST_DEPARTMENT_ID=${{ vars.TEST_DEPARTMENT_ID || '4' }}
+          EOF
 
-        echo "✅ Created .env file"
+          # В пакет не кладём бекапы БД, объекты сборки и .git — раньше архив
+          # был заметно толще и дольше ехал по scp.
+          cd deploy-package
+          tar -czf ../deploy.tar.gz \
+            --exclude='./DbBackups' \
+            --exclude='*/.git' \
+            --exclude='*/bin' \
+            --exclude='*/obj' \
+            .
+          cd ..
 
-        cd deploy-package
-        tar -czf ../deploy.tar.gz .
-        cd ..
+          echo "✅ deploy.tar.gz: $(du -h deploy.tar.gz | cut -f1)"
+          tar -tzf deploy.tar.gz | head -20
 
-        echo "✅ Deployment package created: deploy.tar.gz"
-        echo "Archive size: $(du -h deploy.tar.gz | cut -f1)"
+      - name: Upload package to server
+        if: env.DEPLOY_ACTION == 'deploy'
+        run: |
+          set -euo pipefail
+          scp -C -P "${{ steps.vars.outputs.server_port }}" \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ConnectTimeout=30 \
+            deploy.tar.gz \
+            "${{ steps.vars.outputs.server_user }}@${{ steps.vars.outputs.server_host }}:/tmp/deploy.tar.gz"
+          echo "✅ Пакет доставлен"
 
-        echo "📦 Package contents:"
-        tar -tzf deploy.tar.gz | head -20
-
-    - name: Deploy to server
-      run: |
-        SERVER_HOST="${{ steps.vars.outputs.server_host }}"
-        SERVER_USER="${{ steps.vars.outputs.server_user }}"
-        SERVER_PORT="${{ steps.vars.outputs.server_port }}"
-        PROJECT_DIR="${{ steps.vars.outputs.project_dir }}"
-        NETWORK_NAME="${{ steps.vars.outputs.network_name }}"
-        echo "📦 Copying deployment package to $SERVER_USER@$SERVER_HOST..."
-
-        scp -P $SERVER_PORT \
-          -o StrictHostKeyChecking=no \
-          -o UserKnownHostsFile=/dev/null \
-          -o ConnectTimeout=30 \
-          deploy.tar.gz \
-          $SERVER_USER@$SERVER_HOST:/tmp/deploy.tar.gz
-
-        echo "✅ Package copied successfully"
-        echo "🚀 Executing deployment script on remote server..."
-
-        ssh -p $SERVER_PORT \
-          -o StrictHostKeyChecking=no \
-          -o UserKnownHostsFile=/dev/null \
-          -o ConnectTimeout=30 \
-          $SERVER_USER@$SERVER_HOST << 'REMOTE_SCRIPT'
-          set -e
+      - name: Deploy on server
+        if: env.DEPLOY_ACTION == 'deploy'
+        run: |
+          set -euo pipefail
+          ssh -p "${{ steps.vars.outputs.server_port }}" \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ServerAliveInterval=30 \
+            -o ConnectTimeout=30 \
+            "${{ steps.vars.outputs.server_user }}@${{ steps.vars.outputs.server_host }}" <<'REMOTE'
+          set -Eeuo pipefail
 
           PROJECT_DIR="${{ steps.vars.outputs.project_dir }}"
           NETWORK_NAME="${{ steps.vars.outputs.network_name }}"
+          COMPOSE_FILE="${{ steps.vars.outputs.compose_file }}"
+          APP_IMAGE="${{ steps.vars.outputs.app_image }}"
+          GIT_SHA="${{ github.sha }}"
 
-          echo "[INFO] Preparing project directory: $PROJECT_DIR"
-          echo "[INFO] Network name: $NETWORK_NAME"
+          mkdir -p "$PROJECT_DIR"
+          WORK="$(mktemp -d /tmp/deploy.XXXXXX)"
+          trap 'rm -rf "$WORK"' EXIT
 
-          mkdir -p $PROJECT_DIR
+          echo "[INFO] Распаковка пакета в $WORK"
+          tar -xzf /tmp/deploy.tar.gz -C "$WORK"
+          chmod +x "$WORK/deploy.sh"
 
-          if [ ! -w "$PROJECT_DIR" ]; then
-            echo "[ERROR] Cannot write to $PROJECT_DIR"
-            echo "Current user: $(whoami)"
-            echo "Directory owner: $(stat -c '%U' $PROJECT_DIR 2>/dev/null || echo 'unknown')"
-            echo "Directory permissions: $(stat -c '%a' $PROJECT_DIR 2>/dev/null || echo 'unknown')"
-            exit 1
-          fi
-
-          echo "[INFO] Cleaning project directory..."
-          find $PROJECT_DIR -mindepth 1 -delete
-
-          echo "[INFO] Extracting deployment package..."
-          tar -xzf /tmp/deploy.tar.gz -C $PROJECT_DIR
-
-          cd $PROJECT_DIR
-
-          echo "[INFO] Current directory: $(pwd)"
-          echo "[INFO] Directory structure:"
-          ls -la
-
-          if [ ! -f "deploy.sh" ]; then
-            echo "[ERROR] deploy.sh not found in deployment package!"
-            echo "Available files:"
-            ls -la
-            exit 1
-          fi
-
-          export NETWORK_NAME="$NETWORK_NAME"
-          export DEPLOY_COMPOSE_FILE="${{ steps.vars.outputs.compose_file }}"
-          export CLEAN_IMAGES="false"
-          export WAIT_TIME="15"
-
-          chmod +x deploy.sh
-          ./deploy.sh
+          echo "[INFO] Запуск деплоя (каталог проекта: $PROJECT_DIR)"
+          DEPLOY_ROOT="$PROJECT_DIR" \
+          DEPLOY_SOURCE_DIR="$WORK" \
+          DEPLOY_COMPOSE_FILE="$COMPOSE_FILE" \
+          APP_IMAGE="$APP_IMAGE" \
+          GIT_SHA="$GIT_SHA" \
+          NETWORK_NAME="$NETWORK_NAME" \
+          HEALTH_TIMEOUT=240 \
+          KEEP_IMAGES=5 \
+            "$WORK/deploy.sh" deploy
 
           rm -f /tmp/deploy.tar.gz
+          echo "[INFO] Деплой завершён"
+          REMOTE
 
-        REMOTE_SCRIPT
+      - name: Rollback on server
+        if: env.DEPLOY_ACTION == 'rollback'
+        run: |
+          set -euo pipefail
+          ssh -p "${{ steps.vars.outputs.server_port }}" \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ConnectTimeout=30 \
+            "${{ steps.vars.outputs.server_user }}@${{ steps.vars.outputs.server_host }}" \
+            "cd '${{ steps.vars.outputs.project_dir }}' && DEPLOY_ROOT='${{ steps.vars.outputs.project_dir }}' HEALTH_TIMEOUT=240 ./deploy.sh rollback"
 
-        echo "✅ Deployment script executed successfully"
+      - name: Health check
+        run: |
+          set -euo pipefail
+          URL="${{ steps.vars.outputs.health_url }}"
+          echo "🔍 Проверка $URL"
 
-    - name: Health check
-      run: |
-        echo "🔍 Running health check..."
-        sleep 20
+          code="000"
+          for attempt in $(seq 1 24); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL" || echo 000)"
+            case "$code" in
+              200|204|301|302|307|308)
+                echo "✅ API доступен (HTTP $code, попытка $attempt)"
+                exit 0
+                ;;
+            esac
+            echo "… HTTP $code, повтор через 5 с ($attempt/24)"
+            sleep 5
+          done
 
-        SERVER_HOST="${{ steps.vars.outputs.server_host }}"
-        SERVER_PORT="${{ steps.vars.outputs.server_port }}"
-        SERVER_USER="${{ steps.vars.outputs.server_user }}"
-        COMPOSE_FILE="${{ steps.vars.outputs.compose_file }}"
+          echo "::error::API не отвечает по $URL (последний код: $code)"
+          exit 1
 
-        if curl -f -s -o /dev/null -w "%{http_code}" http://$SERVER_HOST | grep -q "200\|301\|302\|401"; then
-          echo "✅ Health check passed (HTTP)"
-        else
-          echo "⚠️ Health check failed, but deployment completed"
-        fi
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          set -uo pipefail
+          ssh -p "${{ steps.vars.outputs.server_port }}" \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ConnectTimeout=20 \
+            "${{ steps.vars.outputs.server_user }}@${{ steps.vars.outputs.server_host }}" <<'REMOTE' || true
+          set -uo pipefail
+          cd "${{ steps.vars.outputs.project_dir }}" 2>/dev/null || exit 0
+          ./deploy.sh status || true
+          echo "--- последние логи api ---"
+          docker logs --tail=60 knowledgeapp-api-dev 2>&1 || true
+          REMOTE
 
-        echo "📊 Container status:"
-        ssh -p $SERVER_PORT \
-          -o StrictHostKeyChecking=no \
-          $SERVER_USER@$SERVER_HOST \
-          "cd ${{ steps.vars.outputs.project_dir }} && (docker compose -f $COMPOSE_FILE ps 2>/dev/null || docker-compose -f $COMPOSE_FILE ps 2>/dev/null || echo 'No containers running')"
-
-        echo "🌐 Network status:"
-        ssh -p $SERVER_PORT \
-          -o StrictHostKeyChecking=no \
-          $SERVER_USER@$SERVER_HOST \
-          "docker network inspect ${{ steps.vars.outputs.network_name }} 2>/dev/null | grep -A 5 'Containers' | head -10 || echo 'Network not found'"
-
-    - name: Send notification
-      if: always()
-      run: |
-        if [ "${{ job.status }}" == "success" ]; then
-          echo "✅ Deployment SUCCESS"
-          echo "🎉 Application deployed successfully to ${{ steps.vars.outputs.environment }} environment"
-        else
-          echo "❌ Deployment FAILED"
-          echo "💥 Failed to deploy to ${{ steps.vars.outputs.environment }} environment"
-        fi
-        echo "Environment: ${{ steps.vars.outputs.environment }}"
-        echo "Project: ${{ env.PROJECT_NAME }}"
-        echo "Network: ${{ steps.vars.outputs.network_name }}"
-        echo "Server: ${{ steps.vars.outputs.server_host }}"
-        echo "Time: $(date)"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Деплой backend: ${{ job.status }}"
+            echo ""
+            echo "| Параметр | Значение |"
+            echo "| --- | --- |"
+            echo "| Окружение | ${{ steps.vars.outputs.environment }} |"
+            echo "| Действие | ${{ env.DEPLOY_ACTION }} |"
+            echo "| Сервер | ${{ steps.vars.outputs.server_host }} |"
+            echo "| Каталог | ${{ steps.vars.outputs.project_dir }} |"
+            echo "| Образ | ${{ steps.vars.outputs.app_image }} |"
+            echo "| Коммит | ${{ github.sha }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
