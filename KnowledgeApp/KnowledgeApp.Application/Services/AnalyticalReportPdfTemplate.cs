@@ -401,17 +401,9 @@ internal static class AnalyticalReportPdfTemplate
             AddTrackedHeading(document, heading, FacultyKey(faculty.Key), pageNumbers, pageOffset, boldFont, 14);
             var facultyRows = faculty.ToList();
             var facultyStudents = GetUniqueStudents(facultyRows);
-            var narrative = report.FacultyNarratives.FirstOrDefault(item =>
-                string.Equals(item.FacultyName.Trim(), faculty.Key.Trim(), StringComparison.OrdinalIgnoreCase));
-            if (narrative is { Paragraphs.Count: > 0 })
-            {
-                foreach (var paragraph in narrative.Paragraphs)
-                    AddBody(document, paragraph, regularFont);
-            }
-            else
-                AddBody(document,
-                    $"В выборку вошли {CountGroups(facultyRows)} групп, {CountDisciplines(facultyRows)} групп / дисциплин и {facultyStudents.Count} записей об обучающихся.",
-                    regularFont);
+            AddBody(document,
+                BuildFacultyOverview(report.Period, facultyRows, facultyStudents),
+                regularFont);
             AddAssessmentTables(document, facultyRows, regularFont, boldFont, ref tableNumber);
 
             facultyIndex++;
@@ -1047,6 +1039,34 @@ internal static class AnalyticalReportPdfTemplate
                 (section.FacultyName, section.StudyProgramCode, section.GroupName, section.DisciplineName))
             .Distinct()
             .Count();
+
+    private static int CountDisciplinesByAssessmentType(
+        IEnumerable<AnalyticalReportSectionDto> sections,
+        string assessmentType) =>
+        CountDisciplines(sections.Where(section =>
+            string.Equals(
+                AssessmentCategory(section.AssessmentType),
+                assessmentType,
+                StringComparison.Ordinal)));
+
+    private static string BuildFacultyOverview(
+        string period,
+        IReadOnlyList<AnalyticalReportSectionDto> sections,
+        IReadOnlyList<StudentRow> students)
+    {
+        var studentsWithTestingResults = students.Count(student =>
+            student.Rows.Any(HasTestingResult));
+        var facultyName = sections[0].FacultyName;
+        return
+            $"По данным БД и API за {period} по подразделению «{facultyName}»: учебных групп — {CountGroups(sections)}; " +
+            $"сочетаний «группа — дисциплина» — {CountDisciplines(sections)} " +
+            $"(экзамен — {CountDisciplinesByAssessmentType(sections, "Экзамен")}, " +
+            $"зачёт — {CountDisciplinesByAssessmentType(sections, "Зачёт")}). " +
+            $"Число обучающихся, по которым есть записи, — {students.Count}; " +
+            $"тестовый результат сохранён для {studentsWithTestingResults}. " +
+            "Полный списочный состав, недопуск и неявка в переданных данных отдельно не указаны, " +
+            "поэтому количества и доли по этим категориям не рассчитываются.";
+    }
 
     private static int CountUniqueStudents(IEnumerable<AnalyticalReportSectionDto> sections) =>
         GetUniqueStudents(sections).Count;

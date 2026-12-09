@@ -1,9 +1,11 @@
+using System.Globalization;
 using iText.Kernel.Colors;
 using iText.Kernel.Events;
 using iText.Kernel.Font;
 using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas;
+using iText.Kernel.Pdf.Canvas.Parser;
 using iText.Layout;
 using iText.Layout.Borders;
 using iText.Layout.Element;
@@ -22,6 +24,16 @@ internal static class HistoricalAggregateReportPdfTemplate
         HistoricalReportAggregateDto report,
         Func<(PdfFont regular, PdfFont bold)> loadFonts)
     {
+        var draft = Render(report, loadFonts, null);
+        var contentsPageNumbers = FindContentsPageNumbers(draft, CreateContentsEntries(report));
+        return Render(report, loadFonts, contentsPageNumbers);
+    }
+
+    private static byte[] Render(
+        HistoricalReportAggregateDto report,
+        Func<(PdfFont regular, PdfFont bold)> loadFonts,
+        IReadOnlyDictionary<string, int>? contentsPageNumbers)
+    {
         using var stream = new MemoryStream();
         using (var document = new Document(new PdfDocument(new PdfWriter(stream)), PageSize.A4))
         {
@@ -30,7 +42,7 @@ internal static class HistoricalAggregateReportPdfTemplate
             AddPageNumberHandler(document, regularFont);
             AddCover(document, report, regularFont, boldFont);
             document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
-            AddContents(document, report, regularFont, boldFont);
+            AddContents(document, report, regularFont, boldFont, contentsPageNumbers);
             document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
             AddIntroduction(document, report, regularFont, boldFont);
             document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
@@ -42,6 +54,83 @@ internal static class HistoricalAggregateReportPdfTemplate
         }
 
         return stream.ToArray();
+    }
+
+    private static IReadOnlyDictionary<string, int> FindContentsPageNumbers(
+        byte[] pdfBytes,
+        IReadOnlyList<ContentsEntry> entries)
+    {
+        using var pdf = new PdfDocument(new PdfReader(new MemoryStream(pdfBytes, writable: false)));
+        var pageTexts = Enumerable.Range(1, pdf.GetNumberOfPages())
+            .Select(pageNumber => NormalizePageText(
+                PdfTextExtractor.GetTextFromPage(pdf.GetPage(pageNumber))))
+            .ToList();
+        var contentsPageIndex = pageTexts.FindIndex(text => text.Contains("Содержание", StringComparison.Ordinal));
+        if (contentsPageIndex < 0)
+            throw new InvalidDataException("Не удалось определить страницу содержания отчёта.");
+
+        var contentsEndPageIndex = pageTexts.FindIndex(
+            contentsPageIndex,
+            text => text.Contains("Лист согласования", StringComparison.Ordinal));
+        if (contentsEndPageIndex < 0)
+            throw new InvalidDataException("Не удалось определить конец содержания отчёта.");
+
+        var pageNumbers = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            var pageIndex = pageTexts.FindIndex(
+                contentsEndPageIndex + 1,
+                text => text.Contains(entry.PageKey, StringComparison.Ordinal));
+            if (pageIndex < 0)
+                throw new InvalidDataException(
+                    $"Не удалось определить страницу раздела «{entry.Title}» для содержания.");
+            pageNumbers.Add(entry.PageKey, pageIndex + 1);
+        }
+
+        return pageNumbers;
+    }
+
+    private static string NormalizePageText(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static List<ContentsEntry> CreateContentsEntries(HistoricalReportAggregateDto report)
+    {
+        var entries = new List<ContentsEntry>
+        {
+            new(string.Empty, "Введение", "Введение"),
+            new("1–3", "Сводные таблицы и пояснения", "Сводные результаты проверки")
+        };
+        foreach (var faculty in report.Faculties)
+        {
+            var facultyTables = report.AssessmentTables
+                .Where(item => item.FacultyAbbreviation == faculty.Abbreviation)
+                .OrderBy(item => item.TableNumber)
+                .ToList();
+            entries.Add(new ContentsEntry(
+                $"{facultyTables.FirstOrDefault()?.TableNumber ?? 0}–{facultyTables.LastOrDefault()?.TableNumber ?? 0}",
+                $"Результаты проверки остаточных знаний {faculty.Name}",
+                $"Результаты проверки остаточных знаний {faculty.Name}"));
+        }
+
+        entries.Add(new ContentsEntry(string.Empty, "Выводы", "Выводы"));
+        if (report.OriginalOrderAppendixPdf is { Length: > 0 })
+            entries.Add(new ContentsEntry(
+                "Приложение 1",
+                "Приказ о проведении проверки",
+                "Приложение 1. Приказ о проведении проверки"));
+        if (report.Abbreviations.Count > 0)
+            entries.Add(new ContentsEntry(
+                "Приложение 2",
+                "Список сокращений",
+                "Приложение 2. Список сокращений"));
+        entries.AddRange(report.Appendices
+            .OrderBy(item => item.Number)
+            .Select(appendix => new ContentsEntry(
+                $"Приложение {appendix.Number}",
+                $"Сведения по учебным группам {appendix.FacultyAbbreviation}",
+                $"Приложение {appendix.Number}. Сведения по группам {appendix.FacultyAbbreviation}")));
+        entries.Add(new ContentsEntry(string.Empty, "Лист согласования", "Лист согласования"));
+        return entries;
     }
 
     private static void AddCover(
@@ -84,36 +173,26 @@ internal static class HistoricalAggregateReportPdfTemplate
         Document document,
         HistoricalReportAggregateDto report,
         PdfFont regularFont,
-        PdfFont boldFont)
+        PdfFont boldFont,
+        IReadOnlyDictionary<string, int>? pageNumbers)
     {
         AddHeading(document, "Содержание", boldFont, 18);
-        var table = CreateTable([0.6f, 5.4f]);
-        AddSimpleHeader(table, ["№", "Раздел"], boldFont);
-        AddDataRow(table, ["", "Введение"], regularFont);
-        AddDataRow(table, ["1–3", "Сводные таблицы по факультетам и образовательным программам"], regularFont);
-        foreach (var faculty in report.Faculties)
+        var table = CreateTable([1.0f, 5.0f, 0.55f]);
+        AddSimpleHeader(table, ["№", "Раздел", "Стр."], boldFont);
+        foreach (var entry in CreateContentsEntries(report))
         {
-            var facultyTables = report.AssessmentTables
-                .Where(item => item.FacultyAbbreviation == faculty.Abbreviation)
-                .OrderBy(item => item.TableNumber)
-                .ToList();
+            var pageNumber = pageNumbers is null
+                ? "000"
+                : pageNumbers.TryGetValue(entry.PageKey, out var page)
+                    ? page.ToString()
+                    : throw new InvalidDataException(
+                        $"Не найдена страница раздела «{entry.Title}» для содержания.");
             AddDataRow(
                 table,
-                [$"{facultyTables.FirstOrDefault()?.TableNumber ?? 0}–{facultyTables.LastOrDefault()?.TableNumber ?? 0}",
-                    $"Результаты проверки остаточных знаний {faculty.Name}"],
-                regularFont);
+                [entry.Number, entry.Title, pageNumber],
+                regularFont,
+                8);
         }
-        AddDataRow(table, ["", "Выводы"], regularFont);
-        if (report.OriginalOrderAppendixPdf is { Length: > 0 })
-            AddDataRow(table, ["Приложение 1", "Приказ о проведении проверки (страницы исходного документа)"], regularFont);
-        if (report.Abbreviations.Count > 0)
-            AddDataRow(table, ["Приложение 2", "Список сокращений"], regularFont);
-        foreach (var appendix in report.Appendices.OrderBy(item => item.Number))
-            AddDataRow(
-                table,
-                [$"Приложение {appendix.Number}", $"Сведения по учебным группам {appendix.FacultyAbbreviation}"],
-                regularFont);
-        AddDataRow(table, ["", "Лист согласования"], regularFont);
         document.Add(table);
         AddBody(document,
             "Нумерация таблиц 1–3 соответствует сводным показателям; таблицы 4–23 содержат результаты по дисциплинам. Приложения включают сведения о группах, образовательных программах, дисциплинах и преподавателях, распознанные из исходного документа.",
@@ -121,6 +200,8 @@ internal static class HistoricalAggregateReportPdfTemplate
             9,
             MutedTextColor);
     }
+
+    private sealed record ContentsEntry(string Number, string Title, string PageKey);
 
     private static void AddIntroduction(
         Document document,
@@ -163,7 +244,7 @@ internal static class HistoricalAggregateReportPdfTemplate
             report.AbsentPercent
         ], boldFont, 8);
         document.Add(participation);
-        AddNarrativeParagraphs(document, report.SummaryAfterTable1Paragraphs, regularFont);
+        AddBody(document, BuildAttendanceSummary(report), regularFont, 9);
 
         AddSubheading(document, "Таблица 2 — Группы, дисциплины и формы контроля", boldFont);
         var assessment = CreateTable([1.5f, 0.85f, 1.05f, 0.8f, 0.8f]);
@@ -188,7 +269,7 @@ internal static class HistoricalAggregateReportPdfTemplate
             report.TotalCreditCount.ToString()
         ], boldFont, 8);
         document.Add(assessment);
-        AddNarrativeParagraphs(document, report.SummaryAfterTable2Paragraphs, regularFont);
+        AddBody(document, BuildAssessmentSummary(report), regularFont, 9);
 
         AddSubheading(document, "Таблица 3 — Охват образовательных программ", boldFont);
         var programs = CreateTable([1.5f, 0.85f, 0.85f, 0.85f, 0.85f]);
@@ -213,8 +294,38 @@ internal static class HistoricalAggregateReportPdfTemplate
             report.TotalMasterProgramCount.ToString()
         ], boldFont, 8);
         document.Add(programs);
-        AddNarrativeParagraphs(document, report.SummaryAfterTable3Paragraphs, regularFont);
+        AddBody(document, BuildProgramSummary(report), regularFont, 9);
     }
+
+    private static string BuildAttendanceSummary(HistoricalReportAggregateDto report)
+    {
+        var counts = CalculateAttendanceCounts(
+            report.TotalRosterCount,
+            report.ParticipationPercent,
+            report.NotAdmittedPercent,
+            report.AbsentPercent);
+        return counts is { } attendance
+            ? $"По данным сводки: списочный состав — {report.TotalRosterCount}; " +
+              $"прошли проверку — {attendance.Passed} ({FormatPercent(report.ParticipationPercent)}); " +
+              $"не допущены — {attendance.NotAdmitted} ({FormatPercent(report.NotAdmittedPercent)}); " +
+              $"не явились — {attendance.Absent} ({FormatPercent(report.AbsentPercent)})."
+            : $"По данным сводки списочный состав — {report.TotalRosterCount}; " +
+              $"доли прошедших проверку, недопущенных и неявившихся составляют " +
+              $"{FormatPercent(report.ParticipationPercent)}, {FormatPercent(report.NotAdmittedPercent)} и " +
+              $"{FormatPercent(report.AbsentPercent)} соответственно. " +
+              "Количество по категориям не рассчитано, поскольку доли не дают проверяемого итога.";
+    }
+
+    private static string BuildAssessmentSummary(HistoricalReportAggregateDto report) =>
+        $"По сводным данным: учебных групп — {report.TotalGroupCount}; " +
+        $"сочетаний «группа — дисциплина» — {report.TotalGroupDisciplineCount}; " +
+        $"экзамен — {report.TotalExamCount}; зачёт — {report.TotalCreditCount}.";
+
+    private static string BuildProgramSummary(HistoricalReportAggregateDto report) =>
+        $"Количество образовательных программ — {report.TotalProgramCount}: " +
+        $"бакалавриат — {report.TotalBachelorProgramCount}, " +
+        $"специалитет — {report.TotalSpecialistProgramCount}, " +
+        $"магистратура — {report.TotalMasterProgramCount}.";
 
     private static void AddFacultyResults(
         Document document,
@@ -234,12 +345,7 @@ internal static class HistoricalAggregateReportPdfTemplate
                 .Where(item => item.FacultyAbbreviation == faculty.Abbreviation)
                 .OrderBy(item => item.TableNumber)
                 .ToList();
-            if (faculty.OverviewParagraphs.Count > 0)
-                AddNarrativeParagraphs(document, faculty.OverviewParagraphs, regularFont);
-            else
-                AddBody(document,
-                    $"По данным сводных таблиц проверка охватила {faculty.GroupCount} групп и {faculty.GroupDisciplineCount} сочетаний «группа — дисциплина»; экзамен — {faculty.ExamCount}, зачёт — {faculty.CreditCount}.",
-                    regularFont);
+            AddBody(document, BuildFacultyOverview(report, faculty, tables), regularFont);
             foreach (var resultTable in tables)
             {
                 AddSubheading(document,
@@ -260,17 +366,213 @@ internal static class HistoricalAggregateReportPdfTemplate
                         DisplayCount(row.AbsentCount)
                     ], regularFont, 7);
                 document.Add(table);
-                if (resultTable.DiscussionParagraphs.Count > 0)
-                    AddNarrativeParagraphs(document, resultTable.DiscussionParagraphs, regularFont, 9);
-                else
-                    AddBody(document,
-                        "«—» означает, что показатель не удалось надёжно извлечь; он не трактуется как нулевое значение.",
-                        regularFont,
-                        8,
-                        MutedTextColor);
+                AddBody(document, BuildAssessmentDiscussion(resultTable), regularFont, 9);
             }
         }
     }
+
+    private static string BuildAssessmentDiscussion(HistoricalReportAssessmentTableDto table)
+    {
+        var rows = table.Rows;
+        var isCredit = table.AssessmentType == "зачёт";
+        var groupCount = rows.Select(row => row.GroupName).Distinct().Count();
+        var disciplines = rows
+            .Select(row => row.DisciplineName.Trim())
+            .Where(name => name.Length > 0 && name != "Наименование не извлечено")
+            .Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        var metricName = isCredit ? "результат (%)" : "средний балл";
+        var discussion =
+            $"Таблица {table.TableNumber} («{table.AssessmentType}»): строк — {rows.Count}; " +
+            $"групп — {groupCount}; дисциплин — {disciplines.Count}. " +
+            $"Промежуточная аттестация, {metricName}: {FormatMetricRange(rows.Select(row => row.FirstResult), isCredit)}; " +
+            $"тестирование, {metricName}: {FormatMetricRange(rows.Select(row => row.SecondResult), isCredit)}.";
+
+        discussion += BuildTestingExtremes(rows, isCredit);
+
+        var hasCompleteCounts = rows.Count > 0 && rows.All(row =>
+            row.RosterCount.HasValue &&
+            row.PassedCount.HasValue &&
+            row.NotAdmittedCount.HasValue &&
+            row.AbsentCount.HasValue);
+        if (hasCompleteCounts)
+        {
+            discussion +=
+                $" Сумма по строкам «группа — дисциплина»: всего — {rows.Sum(row => row.RosterCount!.Value)}; " +
+                $"прошли — {rows.Sum(row => row.PassedCount!.Value)}; " +
+                $"не допущены — {rows.Sum(row => row.NotAdmittedCount!.Value)}; " +
+                $"не явились — {rows.Sum(row => row.AbsentCount!.Value)}. " +
+                "Суммы относятся к строкам таблицы и могут учитывать одного обучающегося по нескольким дисциплинам.";
+        }
+        else
+        {
+            var completeRows = rows.Count(row =>
+                row.RosterCount.HasValue &&
+                row.PassedCount.HasValue &&
+                row.NotAdmittedCount.HasValue &&
+                row.AbsentCount.HasValue);
+            discussion += $" Количественные показатели заполнены для {completeRows} из {rows.Count} строк; " +
+                          "неполные значения не суммировались.";
+        }
+
+        return discussion;
+    }
+
+    private static string BuildTestingExtremes(
+        IReadOnlyList<HistoricalReportAssessmentRowDto> rows,
+        bool isCredit)
+    {
+        var byDiscipline = rows
+            .Select(row => (Name: row.DisciplineName.Trim(), Value: ParseMetric(row.SecondResult)))
+            .Where(item => item.Name.Length > 0 &&
+                           item.Name != "Наименование не извлечено" &&
+                           item.Value.HasValue)
+            .GroupBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(group => (Name: group.Key, Value: group.Average(item => item.Value!.Value)))
+            .ToList();
+        if (byDiscipline.Count == 0)
+            return string.Empty;
+
+        var minimum = byDiscipline.Min(item => item.Value);
+        var maximum = byDiscipline.Max(item => item.Value);
+        if (minimum == maximum)
+            return $" Средний показатель тестирования по дисциплинам — {FormatMetric(minimum, isCredit)}.";
+
+        var lowest = FormatDisciplineNames(byDiscipline
+            .Where(item => item.Value == minimum)
+            .Select(item => item.Name));
+        var highest = FormatDisciplineNames(byDiscipline
+            .Where(item => item.Value == maximum)
+            .Select(item => item.Name));
+        return $" Наибольший средний результат тестирования — {FormatMetric(maximum, isCredit)} " +
+               $"по дисциплинам {highest}; наименьший — {FormatMetric(minimum, isCredit)} по дисциплинам {lowest}.";
+    }
+
+    private static string FormatDisciplineNames(IEnumerable<string> names)
+    {
+        var list = names.OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        var shown = list.Take(3);
+        var text = $"«{string.Join("», «", shown)}»";
+        return list.Count > 3 ? $"{text} и ещё {list.Count - 3}" : text;
+    }
+
+    private static string FormatMetricRange(IEnumerable<string> sourceValues, bool isPercent)
+    {
+        var values = sourceValues
+            .Select(ParseMetric)
+            .Where(value => value.HasValue)
+            .Select(value => value!.Value)
+            .ToList();
+        if (values.Count == 0)
+            return "не определён";
+
+        var minimum = values.Min();
+        var maximum = values.Max();
+        return minimum == maximum
+            ? FormatMetric(minimum, isPercent)
+            : $"{FormatMetric(minimum, isPercent)}–{FormatMetric(maximum, isPercent)}";
+    }
+
+    private static decimal? ParseMetric(string value)
+    {
+        var normalized = value.Trim().TrimEnd('%').Replace(',', '.');
+        return decimal.TryParse(
+            normalized,
+            NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture,
+            out var result)
+            ? result
+            : null;
+    }
+
+    private static string FormatMetric(decimal value, bool isPercent) =>
+        value.ToString("0.##", CultureInfo.GetCultureInfo("ru-RU")) + (isPercent ? "%" : string.Empty);
+
+    private static string BuildFacultyOverview(
+        HistoricalReportAggregateDto report,
+        HistoricalReportFacultyDto faculty,
+        IReadOnlyList<HistoricalReportAssessmentTableDto> tables)
+    {
+        var overview =
+            $"По данным сводных таблиц за {report.Period}: учебных групп — {faculty.GroupCount}; " +
+            $"сочетаний «группа — дисциплина» — {faculty.GroupDisciplineCount}; " +
+            $"экзамен — {faculty.ExamCount}, зачёт — {faculty.CreditCount}.";
+
+        var attendanceCounts = CalculateAttendanceCounts(faculty);
+        overview += attendanceCounts is { } counts
+            ? $" Число прошедших проверку ОЗ — {counts.Passed} ({FormatPercent(faculty.ParticipationPercent)}); " +
+              $"число не допущенных к тестированию — {counts.NotAdmitted} ({FormatPercent(faculty.NotAdmittedPercent)}); " +
+              $"число не явившихся — {counts.Absent} ({FormatPercent(faculty.AbsentPercent)})."
+            : $" Доли по сводке: прошли тестирование — {FormatPercent(faculty.ParticipationPercent)}, " +
+              $"не допущены — {FormatPercent(faculty.NotAdmittedPercent)}, " +
+              $"не явились — {FormatPercent(faculty.AbsentPercent)}.";
+
+        var tableNumbers = tables.Select(table => table.TableNumber).Distinct().Order().ToList();
+        if (tableNumbers.Count > 0)
+            overview += $" Результаты представлены в таблицах {FormatTableNumbers(tableNumbers)}.";
+
+        var appendixNumber = report.Appendices
+            .FirstOrDefault(appendix => appendix.FacultyAbbreviation == faculty.Abbreviation)
+            ?.Number;
+        if (appendixNumber.HasValue)
+            overview += $" Сведения по группам приведены в приложении {appendixNumber.Value}.";
+
+        return overview;
+    }
+
+    private static (int Passed, int NotAdmitted, int Absent)? CalculateAttendanceCounts(
+        HistoricalReportFacultyDto faculty) =>
+        CalculateAttendanceCounts(
+            faculty.RosterCount,
+            faculty.ParticipationPercent,
+            faculty.NotAdmittedPercent,
+            faculty.AbsentPercent);
+
+    private static (int Passed, int NotAdmitted, int Absent)? CalculateAttendanceCounts(
+        int rosterCount,
+        string participationPercent,
+        string notAdmittedPercent,
+        string absentPercent)
+    {
+        if (rosterCount <= 0)
+            return null;
+
+        var passed = CalculateCount(rosterCount, participationPercent);
+        var notAdmitted = CalculateCount(rosterCount, notAdmittedPercent);
+        var absent = CalculateCount(rosterCount, absentPercent);
+        if (passed is null || notAdmitted is null || absent is null ||
+            passed.Value + notAdmitted.Value + absent.Value != rosterCount)
+            return null;
+
+        return (passed.Value, notAdmitted.Value, absent.Value);
+    }
+
+    private static int? CalculateCount(int rosterCount, string percentage)
+    {
+        var value = percentage.Trim().TrimEnd('%').Replace(',', '.');
+        if (!decimal.TryParse(
+                value,
+                System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedPercentage) ||
+            parsedPercentage is < 0 or > 100)
+            return null;
+
+        return (int)Math.Round(
+            rosterCount * parsedPercentage / 100m,
+            MidpointRounding.AwayFromZero);
+    }
+
+    private static string FormatPercent(string percentage) =>
+        string.IsNullOrWhiteSpace(percentage)
+            ? "не указано"
+            : percentage.Trim().TrimEnd('%') + "%";
+
+    private static string FormatTableNumbers(IReadOnlyList<int> tableNumbers) =>
+        tableNumbers.Count > 1 &&
+        tableNumbers.SequenceEqual(Enumerable.Range(tableNumbers[0], tableNumbers.Count))
+            ? $"{tableNumbers[0]}–{tableNumbers[^1]}"
+            : string.Join(", ", tableNumbers);
 
     private static void AddConclusions(
         Document document,
@@ -281,20 +583,22 @@ internal static class HistoricalAggregateReportPdfTemplate
         document.GetPdfDocument().SetDefaultPageSize(PageSize.A4);
         document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
         AddHeading(document, "Выводы", boldFont, 16);
-        if (report.ConclusionParagraphs.Count > 0)
-            AddNarrativeParagraphs(document, report.ConclusionParagraphs, regularFont);
-        else
-        {
-            AddBody(document,
-                $"В проверке участвовали {report.TotalRosterCount} обучающихся списочного состава из {report.TotalGroupCount} групп. В отчёте представлены результаты по {report.TotalGroupDisciplineCount} сочетаниям «группа — дисциплина»: {report.TotalExamCount} экзаменам и {report.TotalCreditCount} зачётам.",
-                regularFont);
-            AddBody(document,
-                $"По данным исходной сводки доля прошедших тестирование составила {report.ParticipationPercent}, доля не допущенных — {report.NotAdmittedPercent}, доля не явившихся — {report.AbsentPercent}.",
-                regularFont);
-            AddBody(document,
-                "В таблицах сохранены только значения, которые удалось извлечь из источника. Неоднозначные показатели и отсутствующие наименования помечены прочерком или пояснением; отсутствующие значения не заменялись нулями и не дополнялись вымышленными данными.",
-                regularFont);
-        }
+        AddBody(document,
+            $"Списочный состав — {report.TotalRosterCount}; учебных групп — {report.TotalGroupCount}; " +
+            $"сочетаний «группа — дисциплина» — {report.TotalGroupDisciplineCount}. " +
+            $"Формы контроля: экзамен — {report.TotalExamCount}, зачёт — {report.TotalCreditCount}.",
+            regularFont);
+        AddBody(document, BuildAttendanceSummary(report), regularFont);
+        AddBody(document,
+            $"Образовательные программы: всего — {report.TotalProgramCount}; " +
+            $"бакалавриат — {report.TotalBachelorProgramCount}, " +
+            $"специалитет — {report.TotalSpecialistProgramCount}, " +
+            $"магистратура — {report.TotalMasterProgramCount}.",
+            regularFont);
+        AddBody(document,
+            "Диапазоны результатов и количества по категориям рассчитаны только по заполненным данным таблиц; " +
+            "отсутствующие значения не трактуются как нулевые.",
+            regularFont);
     }
 
     private static void AddAppendices(
