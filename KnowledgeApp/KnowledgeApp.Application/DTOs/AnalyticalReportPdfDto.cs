@@ -10,16 +10,8 @@ public sealed class AnalyticalReportPdfDto
     public DateOnly? OrderDate { get; init; }
     public DateOnly? TestingStartDate { get; init; }
     public DateOnly? TestingEndDate { get; init; }
-    public IReadOnlyList<AnalyticalReportFacultyNarrativeDto> FacultyNarratives { get; init; } =
-        Array.Empty<AnalyticalReportFacultyNarrativeDto>();
     public IReadOnlyList<AnalyticalReportAppendixDocumentDto> AppendixDocuments { get; init; } =
         Array.Empty<AnalyticalReportAppendixDocumentDto>();
-}
-
-public sealed class AnalyticalReportFacultyNarrativeDto
-{
-    public string FacultyName { get; init; } = string.Empty;
-    public IReadOnlyList<string> Paragraphs { get; init; } = Array.Empty<string>();
 }
 
 public sealed class AnalyticalReportAppendixDocumentDto

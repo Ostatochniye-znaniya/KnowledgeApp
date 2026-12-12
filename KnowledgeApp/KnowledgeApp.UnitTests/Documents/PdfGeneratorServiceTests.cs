@@ -1,6 +1,11 @@
 using KnowledgeApp.Application.DTOs;
 using KnowledgeApp.Application.Services;
 using KnowledgeApp.Domain.Entities;
+using iText.IO.Font;
+using iText.Kernel.Font;
+using iText.Kernel.Geom;
+using iText.Kernel.Pdf;
+using iText.Kernel.Pdf.Canvas;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeApp.UnitTests.Documents;
@@ -77,14 +82,6 @@ public class PdfGeneratorServiceTests
             OrderDate = new DateOnly(2026, 5, 14),
             TestingStartDate = new DateOnly(2026, 5, 14),
             TestingEndDate = new DateOnly(2026, 7, 10),
-            FacultyNarratives =
-            [
-                new AnalyticalReportFacultyNarrativeDto
-                {
-                    FacultyName = "Институт информационных технологий",
-                    Paragraphs = ["Оригинальный текст для подразделения института."]
-                }
-            ],
             Sections =
             [
                 new AnalyticalReportSectionDto
@@ -177,7 +174,11 @@ public class PdfGeneratorServiceTests
         Assert.Contains("Приказа №579-ОД от 14.05.2026", text);
         Assert.Contains("Период проведения проверки: с 14.05.2026 по 10.07.2026.", text);
         Assert.Contains("Результаты проверки остаточных знаний Институт информационных технологий", text);
-        Assert.Contains("Оригинальный текст для подразделения института.", text);
+        Assert.Contains("учебных групп — 2", text);
+        Assert.Contains("экзамен — 2, зачёт — 0", text);
+        Assert.Contains("Число обучающихся, по которым есть записи, — 3", text);
+        Assert.Contains("тестовый результат сохранён для 2", text);
+        Assert.Contains("недопуск и неявка в переданных данных отдельно не указаны", text);
         Assert.Contains("Сводка по факультетам и институтам", text);
         Assert.Contains("Выводы", text);
         Assert.DoesNotContain("Приложение. График ПОЗ", text);
@@ -242,10 +243,6 @@ public class PdfGeneratorServiceTests
             TotalProgramCount = 1,
             TotalBachelorProgramCount = 1,
             IntroductionParagraphs = ["Оригинальный текст введения для проверки."],
-            SummaryAfterTable1Paragraphs = ["Оригинальное пояснение после таблицы 1."],
-            SummaryAfterTable2Paragraphs = ["Оригинальное пояснение после таблицы 2."],
-            SummaryAfterTable3Paragraphs = ["Оригинальное пояснение после таблицы 3."],
-            ConclusionParagraphs = ["Оригинальный текст выводов."],
             OriginalOrderAppendixPdf = OnePagePdf("Source order appendix"),
             Abbreviations =
             [
@@ -261,7 +258,6 @@ public class PdfGeneratorServiceTests
                 {
                     Abbreviation = "ИГРИК",
                     Name = "Институт графики и искусства книги",
-                    OverviewParagraphs = ["Оригинальное описание раздела факультета."],
                     RosterCount = 100,
                     ParticipationPercent = "78,9%",
                     NotAdmittedPercent = "11,7%",
@@ -282,13 +278,13 @@ public class PdfGeneratorServiceTests
                     TableNumber = 4,
                     FacultyAbbreviation = "ИГРИК",
                     AssessmentType = "экзамен",
-                    DiscussionParagraphs = ["Оригинальный анализ результатов таблицы 4."],
                     Rows =
                     [
                         new HistoricalReportAssessmentRowDto
                         {
                             Number = "1.1",
                             GroupName = "231-822",
+                            DisciplineName = "Графический дизайн",
                             FirstResult = "4,5",
                             SecondResult = "4,7",
                             RosterCount = 30,
@@ -324,18 +320,27 @@ public class PdfGeneratorServiceTests
         Assert.Contains("Введение", text);
         Assert.Contains("Оригинальный текст введения", text);
         Assert.Contains("Сводные результаты проверки", text);
-        Assert.Contains("Оригинальное пояснение после таблицы 1", text);
-        Assert.Contains("Оригинальное пояснение после таблицы 2", text);
-        Assert.Contains("Оригинальное пояснение после таблицы 3", text);
-        Assert.Contains("Оригинальное описание раздела факультета", text);
-        Assert.Contains("Оригинальный анализ результатов таблицы 4", text);
-        Assert.Contains("Оригинальный текст выводов", text);
+        Assert.Contains("По данным сводки: списочный состав — 100; прошли проверку — 79 (78,9%)", text);
+        Assert.Contains("По сводным данным: учебных групп — 1; сочетаний", text);
+        Assert.Contains("экзамен — 1; зачёт — 0.", text);
+        Assert.Contains("Количество образовательных программ — 1", text);
+        Assert.Contains("учебных групп — 1", text);
+        Assert.Contains("сочетаний «группа — дисциплина» — 1", text);
+        Assert.Contains("Промежуточная аттестация, средний балл: 4,5", text);
+        Assert.Contains("тестирование, средний балл: 4,7", text);
+        Assert.Contains("Число прошедших проверку ОЗ — 79 (78,9%)", text);
+        Assert.Contains("число не допущенных к тестированию — 12 (11,7%)", text);
+        Assert.Contains("число не явившихся — 9 (9,4%)", text);
+        Assert.Contains("Результаты представлены в таблицах 4", text);
+        Assert.DoesNotContain("Оригинальное описание раздела факультета", text);
+        Assert.DoesNotContain("Оригинальный анализ результатов таблицы 4", text);
+        Assert.Contains("Списочный состав — 100; учебных групп — 1", text);
         Assert.Contains("Таблица 1", text);
         Assert.Contains("Таблица 2", text);
         Assert.Contains("Таблица 3", text);
         Assert.Contains("Таблица 4", text);
         Assert.Contains("231-822", text);
-        Assert.Contains("Наименование не извлечено", text);
+        Assert.Contains("Графический дизайн", text);
         Assert.Contains("Приложение 3", text);
         Assert.Contains("Приложение 1", text);
         Assert.Contains("Приложение 2", text);
@@ -347,11 +352,54 @@ public class PdfGeneratorServiceTests
 
         using var pdfDocument = new iText.Kernel.Pdf.PdfDocument(
             new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
+        var contentsText = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(pdfDocument.GetPage(2));
+        var normalizedContents = string.Join(
+            " ",
+            contentsText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("Стр.", contentsText);
+        Assert.Matches(@"Введение\s+3(?:\s|$)", normalizedContents);
         Assert.All(Enumerable.Range(1, pdfDocument.GetNumberOfPages()), page =>
             Assert.True(
                 pdfDocument.GetPage(page).GetPageSize().GetWidth() <
                 pdfDocument.GetPage(page).GetPageSize().GetHeight(),
                 $"Page {page} must fit portrait A4."));
+    }
+
+    [Fact]
+    public void RemoveLastAppendixNonTableBlocks_PreservesPageCount()
+    {
+        var source = new MemoryStream();
+        using (var pdf = new PdfDocument(new PdfWriter(source)))
+        {
+            var fontPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Fonts", "times.ttf");
+            var font = PdfFontFactory.CreateFont(fontPath, PdfEncodings.IDENTITY_H,
+                PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED);
+            var canvas = new PdfCanvas(pdf.AddNewPage(PageSize.A4));
+            AddText(canvas, font, 100, 650, "Заведующий кафедрой (наименование кафедры) ______ /ФИО");
+            AddText(canvas, font, 400, 635, "подпись");
+            AddText(canvas, font, 100, 600, "Декан факультета/Директор института (наименование Ф/И) ___ /ФИО");
+            AddText(canvas, font, 400, 585, "подпись");
+            AddText(canvas, font, 100, 200, "О проведении проверки остаточных знаний");
+            AddText(canvas, font, 100, 189, "Исп.: А.В. Машалов");
+            AddText(canvas, font, 100, 178, "ИД 2910849");
+            AddText(canvas, font, 285, 60, "42");
+        }
+
+        var updated = new MemoryStream();
+        using (var pdf = new PdfDocument(
+                   new PdfReader(new MemoryStream(source.ToArray())),
+                   new PdfWriter(updated)))
+        {
+            HistoricalReportAggregateParser.RemoveLastAppendixNonTableBlocks(pdf);
+            Assert.Equal(1, pdf.GetNumberOfPages());
+        }
+
+        static void AddText(PdfCanvas canvas, PdfFont font, float x, float y, string value) =>
+            canvas.BeginText()
+                .SetFontAndSize(font, 9)
+                .MoveText(x, y)
+                .ShowText(value)
+                .EndText();
     }
 
     private static List<TestingScheduleDto> Schedule() =>
