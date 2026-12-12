@@ -1,9 +1,8 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text;
-using System.Text.Json;
 using KnowledgeApp.Application.Exceptions;
 using KnowledgeApp.Application.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 
 namespace KnowledgeApp.UnitTests.Services;
@@ -12,62 +11,60 @@ public class AdminStudentDirectoryClientTests
 {
     private const string UserId = "ca7c5e1a-9301-4f71-906b-31574b42817b";
 
+    // user_data так, как её пишет фронт: encodeURIComponent(JSON.stringify(...)).
+    private const string DefaultCookies =
+        $"user_data=%7B%22external_id%22%3A%22{UserId}%22%7D; access_token=test-admin-token";
+
     [Fact]
-    public async Task GetStudentNamesAsync_SendsExpectedProxyRequest()
+    public async Task GetStudentNamesAsync_SendsGetToMplkStudentsWithAccessToken()
     {
-        string? requestBody = null;
-        AuthenticationHeaderValue? authorization = null;
+        HttpRequestMessage? sent = null;
         var client = CreateClient((request, _) =>
         {
-            requestBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            authorization = request.Headers.Authorization;
-            return Task.FromResult(JsonResponse("""{"data":[]}"""));
+            sent = request;
+            return Task.FromResult(JsonResponse("""{"students":[]}"""));
         });
 
-        var names = await client.GetStudentNamesAsync("251-361", default);
+        var names = await client.GetStudentNamesAsync(" 251-361 ", default);
 
         Assert.Empty(names);
-        Assert.Equal("Bearer", authorization?.Scheme);
-        Assert.Equal("test-admin-token", authorization?.Parameter);
-        using var payload = JsonDocument.Parse(requestBody!);
-        var root = payload.RootElement;
-        Assert.Equal(UserId, root.GetProperty("user_id").GetString());
-        Assert.Equal("GET", root.GetProperty("method").GetString());
-        Assert.Equal("https://old-e.mospolytech.ru/lk_api.php", root.GetProperty("url").GetString());
-        var query = root.GetProperty("query");
-        Assert.Equal("", query.GetProperty("getStudents").GetString());
-        Assert.Equal("", query.GetProperty("search").GetString());
-        Assert.Equal("251-361", query.GetProperty("group").GetString());
-        Assert.Equal("1", query.GetProperty("page").GetString());
-        Assert.Equal("50", query.GetProperty("perpage").GetString());
-        Assert.Equal(JsonValueKind.Object, root.GetProperty("headers").ValueKind);
-        Assert.Empty(root.GetProperty("headers").EnumerateObject());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("body").ValueKind);
+        Assert.Equal(HttpMethod.Get, sent!.Method);
+        Assert.Equal("https://admin.example.test/api/v1/mplk/students?group=251-361",
+            sent.RequestUri!.AbsoluteUri);
+        Assert.Equal("Bearer", sent.Headers.Authorization?.Scheme);
+        Assert.Equal("test-admin-token", sent.Headers.Authorization?.Parameter);
+        Assert.Null(sent.Content);
     }
 
     [Fact]
-    public async Task GetStudentNamesAsync_LoadsAllPagesAndMapsNames()
+    public async Task GetStudentNamesAsync_EscapesGroupName()
     {
-        var requests = new List<string>();
+        Uri? uri = null;
         var client = CreateClient((request, _) =>
         {
-            var body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            using var payload = JsonDocument.Parse(body);
-            requests.Add(payload.RootElement.GetProperty("query").GetProperty("page").GetString()!);
-            var response = requests.Count == 1
-                ? """{"data":[{"fio":"Иванов Иван Иванович"},{"surname":"Петров","first_name":"Пётр"}]}"""
-                : """{"result":[{"name":"Сидорова Анна"}]}""";
-            return Task.FromResult(JsonResponse(response));
-        }, pageSize: 2);
+            uri = request.RequestUri;
+            return Task.FromResult(JsonResponse("""{"students":[]}"""));
+        });
+
+        await client.GetStudentNamesAsync("ИВТ 1&2", default);
+
+        Assert.Equal("?group=%D0%98%D0%92%D0%A2%201%262", uri!.Query);
+    }
+
+    [Fact]
+    public async Task GetStudentNamesAsync_MapsNamesFromNestedLkResponse()
+    {
+        // Admin API заворачивает ответ личного кабинета в {"students": ...}.
+        var client = CreateClient((_, _) => Task.FromResult(JsonResponse(
+            """{"students":{"token":"t","students":[{"fio":"Иванов Иван Иванович"},{"surname":"Петров","first_name":"Пётр"}]}}""")));
 
         var names = await client.GetStudentNamesAsync("251-361", default);
 
-        Assert.Equal(["Иванов Иван Иванович", "Петров Пётр", "Сидорова Анна"], names);
-        Assert.Equal(["1", "2"], requests);
+        Assert.Equal(["Иванов Иван Иванович", "Петров Пётр"], names);
     }
 
     [Fact]
-    public async Task GetStudentNamesAsync_RejectsUnauthorizedProxyResponse()
+    public async Task GetStudentNamesAsync_RejectsUnauthorizedResponse()
     {
         var client = CreateClient((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)));
@@ -75,7 +72,60 @@ public class AdminStudentDirectoryClientTests
         var error = await Assert.ThrowsAsync<StudentDirectoryException>(
             () => client.GetStudentNamesAsync("251-361", default));
 
-        Assert.Contains("ADMIN_STUDENT_DIRECTORY_ADMIN_TOKEN", error.Message);
+        Assert.Contains("Войдите в систему заново", error.Message);
+    }
+
+    [Fact]
+    public async Task GetStudentNamesAsync_ReportsNotFoundStatus()
+    {
+        var client = CreateClient((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+
+        var error = await Assert.ThrowsAsync<StudentDirectoryException>(
+            () => client.GetStudentNamesAsync("251-361", default));
+
+        Assert.Contains("HTTP 404", error.Message);
+    }
+
+    [Fact]
+    public async Task GetStudentNamesAsync_RequiresAccessTokenCookie()
+    {
+        var called = false;
+        var client = CreateClient((_, _) =>
+        {
+            called = true;
+            return Task.FromResult(JsonResponse("""{"students":[]}"""));
+        }, cookieHeader: null);
+
+        var error = await Assert.ThrowsAsync<StudentDirectoryException>(
+            () => client.GetStudentNamesAsync("251-361", default));
+
+        Assert.Contains("access_token", error.Message);
+        Assert.False(called);
+    }
+
+    [Fact]
+    public async Task GetStudentNamesAsync_IgnoresConfiguredCredentials()
+    {
+        var client = CreateClient((_, _) => Task.FromResult(JsonResponse("""{"students":[]}""")),
+            cookieHeader: null,
+            configure: options =>
+            {
+                options.UserId = UserId;
+                options.AdminToken = "token-from-config";
+            });
+
+        await Assert.ThrowsAsync<StudentDirectoryException>(
+            () => client.GetStudentNamesAsync("251-361", default));
+    }
+
+    [Fact]
+    public async Task GetStudentNamesAsync_DoesNotNeedUserDataCookie()
+    {
+        var client = CreateClient((_, _) => Task.FromResult(JsonResponse("""{"students":[]}""")),
+            cookieHeader: "access_token=test-admin-token");
+
+        Assert.Empty(await client.GetStudentNamesAsync("251-361", default));
     }
 
     [Fact]
@@ -87,22 +137,56 @@ public class AdminStudentDirectoryClientTests
             () => client.GetStudentNamesAsync("251-361", default));
     }
 
+    [Fact]
+    public void WithCookies_ReadsUserIdAndAccessToken()
+    {
+        var options = new AdminStudentDirectoryOptions().WithCookies(Cookies(DefaultCookies));
+
+        Assert.Equal(UserId, options.UserId);
+        Assert.Equal("test-admin-token", options.AdminToken);
+    }
+
+    [Fact]
+    public void WithCookies_ReadsDoubleEncodedUserData()
+    {
+        // Так куку user_data пишет мок-авторизация бэка: EscapeDataString + экранирование в Append.
+        var userData = Uri.EscapeDataString(Uri.EscapeDataString(
+            $$"""{"id":"5","external_id":"{{UserId}}","full_name":"Иванов Иван"}"""));
+
+        var options = new AdminStudentDirectoryOptions()
+            .WithCookies(Cookies($"user_data={userData}; access_token=test-admin-token"));
+
+        Assert.Equal(UserId, options.UserId);
+    }
+
+    private static IRequestCookieCollection Cookies(string cookieHeader)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Headers.Cookie = cookieHeader;
+        return context.Request.Cookies;
+    }
+
     private static AdminStudentDirectoryClient CreateClient(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-        int pageSize = 50)
+        string? cookieHeader = DefaultCookies,
+        Action<AdminStudentDirectoryOptions>? configure = null)
     {
-        var options = Options.Create(new AdminStudentDirectoryOptions
+        var settings = new AdminStudentDirectoryOptions
         {
             BaseUrl = "https://admin.example.test",
-            ProxyPath = "/api/proxy",
-            TargetUrl = "https://old-e.mospolytech.ru/lk_api.php",
-            UserId = UserId,
-            AdminToken = "test-admin-token",
-            PageSize = pageSize,
-            MaxPages = 3,
+            StudentsPath = "/api/v1/mplk/students",
             TimeoutSeconds = 15
-        });
-        return new AdminStudentDirectoryClient(new HttpClient(new StubHandler(send)), options);
+        };
+        configure?.Invoke(settings);
+
+        var context = new DefaultHttpContext();
+        if (cookieHeader != null)
+            context.Request.Headers.Cookie = cookieHeader;
+
+        return new AdminStudentDirectoryClient(
+            new HttpClient(new StubHandler(send)),
+            Options.Create(settings),
+            new HttpContextAccessor { HttpContext = context });
     }
 
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
