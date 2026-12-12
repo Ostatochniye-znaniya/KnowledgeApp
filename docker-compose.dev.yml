@@ -46,6 +46,9 @@ services:
       - app-network
   api:
     container_name: knowledgeapp-api-dev
+    # Тег задаёт deploy.sh (knowledgeapp-api:<sha>); локально — :local,
+    # тогда образ собирается через `build`.
+    image: ${APP_IMAGE:-knowledgeapp-api:local}
     build:
       context: ./
       dockerfile: Deploy/Dockerfile
@@ -79,6 +82,15 @@ services:
     restart: always
     networks:
       - app-network
+    # Готовность проверяется HTTP-эндпоинтом /health: `deploy.sh` использует
+    # `compose up --wait`, поэтому деплой заканчивается только когда API
+    # реально отвечает, а не по фиксированному sleep.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 40s
 volumes:
   db_data:
   minio_data:
