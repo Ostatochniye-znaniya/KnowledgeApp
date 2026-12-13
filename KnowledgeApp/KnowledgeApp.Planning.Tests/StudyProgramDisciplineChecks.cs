@@ -114,7 +114,7 @@ internal static class StudyProgramDisciplineChecks
                 await service.SetDisciplinesAsync(group.Id, [crossFaculty.Id], current.Id);
                 await selectedTesting.ExecuteUpdateAsync(s => s.SetProperty(t => t.ScheduledDate, (DateTime?)null));
                 var reportId = await selectedTesting.Select(t => t.ReportId!.Value).SingleAsync();
-                Check((await new ReportDocumentRepository(db).AttachFile(reportId, "reports/upload.docx", "upload.docx", DateTime.UtcNow)).Replaced,
+                Check((await new ReportDocumentRepository(db).AttachFile(reportId, "reports/upload.docx", "upload.docx", DateTime.UtcNow, [], null, default)).Replaced,
                     "Созданный отчёт принимает файл через обычный механизм загрузки");
                 await Reject<InvalidOperationException>(() => service.SetDisciplinesAsync(group.Id, [], current.Id));
                 await service.SetDisciplinesAsync(group.Id, [crossFaculty.Id], current.Id);

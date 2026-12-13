@@ -1,3 +1,4 @@
+using KnowledgeApp.Domain.Enums;
 using System.Data;
 using KnowledgeApp.Application.DTOs.GroupsTesting;
 using KnowledgeApp.Application.Interfaces;
@@ -59,6 +60,10 @@ public sealed partial class GroupsTestingService(
             // Общая строка сериализует POST/PATCH, в том числе первый подбор и пустой план.
             var state = await context.LockTestingPlan(ct);
             var snapshot = await Load(ct);
+            if (request is null && (state.InitializedAt is null || state.CurrentSemesterId != snapshot.Current.Id)
+                && !await context.Orders.AnyAsync(o => o.SemesterId == snapshot.Current.Id
+                    && o.Status == OrderStatuses.Issued, ct))
+                throw new PlanningRuleException("Сначала одобрите приказ на текущий семестр.");
             if (request is not null)
             {
                 if (state.InitializedAt is null || state.CurrentSemesterId != snapshot.Current.Id
@@ -82,20 +87,37 @@ public sealed partial class GroupsTestingService(
                     context.Entry(semester).Property(s => s.StudentListFormationEndDate).IsModified = true;
                 }
             }
-            var evaluation = Evaluate(snapshot);
-            var newPeriod = state.CurrentSemesterId != snapshot.Current.Id || state.InitializedAt is null;
-            var changed = await SynchronizeRecommendations(snapshot, evaluation, ct) || newPeriod || periodChanged;
-            if (changed)
-            {
-                state.CurrentSemesterId = snapshot.Current.Id;
-                if (newPeriod) state.InitializedAt = clock.GetUtcNow().UtcDateTime;
-                state.Version++;
-                await context.SaveChangesAsync(ct);
-            }
+            var evaluation = await SavePlan(state, snapshot, periodChanged, ct);
             var response = ToResponse(snapshot, state.Version, evaluation, null, null);
             await tx.CommitAsync(ct);
             return response;
         });
+
+    // Используем транзакцию одобрения приказа, чтобы план и статус сохранились вместе.
+    internal async Task StartForOrder(int semesterId, CancellationToken ct)
+    {
+        var state = await context.LockTestingPlan(ct);
+        var snapshot = await Load(ct);
+        if (semesterId != snapshot.Current.Id)
+            throw new PlanningRuleException("Одобрить можно приказ на текущий семестр. Проверьте семестр проведения проверки.");
+        await SavePlan(state, snapshot, false, ct);
+    }
+
+    private async Task<Dictionary<CohortKey, ProfilePlan>> SavePlan(TestingPlanningState state, Snapshot snapshot,
+        bool periodChanged, CancellationToken ct)
+    {
+        var evaluation = Evaluate(snapshot);
+        var newPeriod = state.CurrentSemesterId != snapshot.Current.Id || state.InitializedAt is null;
+        var changed = await SynchronizeRecommendations(snapshot, evaluation, ct) || newPeriod || periodChanged;
+        if (changed)
+        {
+            state.CurrentSemesterId = snapshot.Current.Id;
+            if (newPeriod) state.InitializedAt = clock.GetUtcNow().UtcDateTime;
+            state.Version++;
+            await context.SaveChangesAsync(ct);
+        }
+        return evaluation;
+    }
 
     private void ApplyChanges(Snapshot snapshot, IReadOnlyList<GroupsTestingChange> changes)
     {

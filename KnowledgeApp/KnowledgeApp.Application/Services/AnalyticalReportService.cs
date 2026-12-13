@@ -1,3 +1,4 @@
+using KnowledgeApp.Domain.Enums;
 using KnowledgeApp.Application.DTOs;
 using KnowledgeApp.Application.DTOs.Documents;
 using KnowledgeApp.Application.Exceptions;
@@ -163,7 +164,7 @@ public sealed class AnalyticalReportService
             ? null
             : JsonSerializer.Deserialize<HistoricalReportAggregateDto>(sourceAggregateJson);
         var order = await _context.Orders.AsNoTracking()
-            .Where(item => item.SemesterId == semesterId)
+            .Where(item => item.SemesterId == semesterId && item.Status == OrderStatuses.Issued)
             .OrderByDescending(item => item.OrderDate)
             .ThenByDescending(item => item.CreatedAt)
             .Select(item => new
@@ -239,7 +240,7 @@ public sealed class AnalyticalReportService
     {
         var documents = new List<AnalyticalReportAppendixDocumentDto>();
         var orders = await _context.Orders.AsNoTracking()
-            .Where(item => item.SemesterId == semesterId)
+            .Where(item => item.SemesterId == semesterId && item.Status == OrderStatuses.Issued)
             .OrderBy(item => item.OrderDate)
             .ThenBy(item => item.Id)
             .Select(item => new { item.Id, item.Number, item.Name, item.OrderDate, item.FileKey })
@@ -247,8 +248,8 @@ public sealed class AnalyticalReportService
 
         foreach (var order in orders)
         {
-            var number = string.IsNullOrWhiteSpace(order.Number) ? order.Id.ToString() : order.Number;
-            var title = $"Приказ {number} «{order.Name}» от {order.OrderDate:dd.MM.yyyy}";
+            var number = string.IsNullOrWhiteSpace(order.Number) ? "" : $"№ {order.Number} ";
+            var title = $"Приказ {number}«{order.Name}» от {order.OrderDate:dd.MM.yyyy}";
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,

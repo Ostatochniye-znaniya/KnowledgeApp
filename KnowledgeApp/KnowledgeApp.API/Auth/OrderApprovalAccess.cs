@@ -9,10 +9,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace KnowledgeApp.API.Auth;
 
-// Проверка доступа только для импорта. Основной вход и провайдер пользователя не меняются.
-public sealed class TestingHistoryImportAccess(
+public sealed class OrderApprovalAccess(
     IMockAuthService mockAuth, KnowledgeTestDbContext db,
-    IHttpClientFactory clients, IConfiguration config, ILogger<TestingHistoryImportAccess> logger)
+    IHttpClientFactory clients, IConfiguration config, ILogger<OrderApprovalAccess> logger)
 {
     public async Task<bool> IsAllowed(HttpContext context, CancellationToken ct)
     {
@@ -42,7 +41,7 @@ public sealed class TestingHistoryImportAccess(
         catch (Exception e) when (!ct.IsCancellationRequested &&
             e is HttpRequestException or OperationCanceledException or JsonException or FormatException or NotSupportedException)
         {
-            logger.LogWarning("Не удалось проверить право импорта истории: {ErrorType}", e.GetType().Name);
+            logger.LogWarning("Не удалось проверить право одобрения приказа: {ErrorType}", e.GetType().Name);
             return false;
         }
 

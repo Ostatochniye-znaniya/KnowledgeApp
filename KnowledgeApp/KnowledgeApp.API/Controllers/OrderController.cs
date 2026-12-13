@@ -1,3 +1,4 @@
+using KnowledgeApp.API.Auth;
 using KnowledgeApp.Application.DTOs.Orders;
 using KnowledgeApp.Application.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -32,9 +33,15 @@ public class OrderController : DocumentControllerBase
     public Task<IResult> GetOrderDetails(int id, CancellationToken cancellationToken) =>
         Execute(async () => Results.Json(await _orderService.GetDetails(id, cancellationToken)));
 
-    [HttpPost("/signOrder/{id:int}")]
-    public Task<IResult> SignOrder(int id, CancellationToken cancellationToken) =>
-        Execute(async () => Results.Json(await _orderService.Sign(id, cancellationToken)));
+    [HttpPost("/approveOrder/{id:int}")]
+    public Task<IResult> ApproveOrder(int id, [FromServices] OrderApprovalAccess access, CancellationToken ct) =>
+        Execute(async () =>
+        {
+            if (!await access.IsAllowed(HttpContext, ct))
+                return Results.Json(new { error = "Одобрить приказ может только ЛПР." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            return Results.Json(await _orderService.Approve(id, ct));
+        });
 
     [HttpGet("/getOrder/{id}")]
     public Task<IResult> GetOrder(int id, CancellationToken cancellationToken) =>

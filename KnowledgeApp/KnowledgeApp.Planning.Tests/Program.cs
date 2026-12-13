@@ -288,7 +288,8 @@ Test("Неизвестный статус отклоняется до обращ
 {
     using var db = new KnowledgeTestDbContextFactory().CreateDbContext([]);
     var service = new OrderService(new OrderRepository(db), new OrderPdfGenerator(),
-        new OrderTestStorage(), new OrderTestUser(), NullLogger<OrderService>.Instance);
+        new OrderTestStorage(), new OrderTestUser(), NullLogger<OrderService>.Instance,
+        new GroupsTestingService(db, Options.Create(new GroupsTestingOptions()), TimeProvider.System));
     foreach (var call in new Func<Task>[] {
         () => service.Create(new CreateOrderDto { Status = "unknown" }, default),
         () => service.GetEssentials("unknown"),
@@ -434,7 +435,7 @@ OrderModel PdfOrder(bool paper)
 Test("PDF черновика имеет отметку, отдельные даты второго этапа и онлайн-семинар, без требования бумаги", () =>
 {
     var text = PdfText(PdfOrder(false));
-    Assert(text.Contains("ЧЕРНОВИК") && text.Contains("без номера"));
+    Assert(text.Contains("ЧЕРНОВИК") && !text.Contains("без номера"));
     Assert(text.Contains("20.10.2026") && text.Contains("30.01.2027"));
     Assert(text.Contains("01.11.2026") && text.Contains("20.12.2026") && text.Contains("22.10.2026"));
     Assert(!text.Contains("в бумажном"));

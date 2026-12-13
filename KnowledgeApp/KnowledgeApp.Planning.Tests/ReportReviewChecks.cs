@@ -62,7 +62,7 @@ internal static class ReportReviewChecks
                 var workflow = new TeacherWorkflowService(db, user, null!, service);
                 Check((await workflow.GetReports(default)).Single().Status == "not_submitted", "Без файла отчёт не сдан");
 
-                await repository.AttachFile(report.Id, "reports/version1.docx", "version1.docx", DateTime.UtcNow);
+                await repository.AttachFile(report.Id, "reports/version1.docx", "version1.docx", DateTime.UtcNow, [], null, default);
                 var pending = (await service.GetForLpr(null, null, null, "pending", default)).Single(r => r.Id == report.Id);
                 Check(pending.DoneInElectronicForm == false && pending.ReviewComment == null, "Загрузка ещё не является принятием");
                 Check((await service.GetForLpr(null, null, null, null, default)).Count == 2, "ЛПР видит оба факультета");
@@ -79,7 +79,7 @@ internal static class ReportReviewChecks
                     "Преподаватель должен видеть то же решение и замечания");
                 await RejectAsync<DocumentConflictException>(() => service.ApproveForLpr(report.Id, pending.FileVersion, default));
 
-                await repository.AttachFile(report.Id, "reports/version2.docx", "version2.docx", DateTime.UtcNow);
+                await repository.AttachFile(report.Id, "reports/version2.docx", "version2.docx", DateTime.UtcNow, [], null, default);
                 var reuploaded = (await service.GetForLpr(null, null, null, null, default)).Single(r => r.Id == report.Id);
                 Check(reuploaded.Status == "pending" && reuploaded.ReviewComment == null && reuploaded.DoneInElectronicForm == false,
                     "Исправленный файл должен снова ожидать проверки");
@@ -93,7 +93,7 @@ internal static class ReportReviewChecks
                 var saved = await db.Reports.AsNoTracking().SingleAsync(r => r.Id == report.Id);
                 Check(saved.ReviewedAt.HasValue && saved.ReviewedByUserId == teacher.Id, "Должен сохраняться автор и время проверки");
                 Check((await workflow.GetReports(default)).Single().Status == "signed", "Преподаватель видит принятие");
-                Check(!(await repository.AttachFile(report.Id, "reports/forbidden.docx", "forbidden.docx", DateTime.UtcNow)).Replaced,
+                Check(!(await repository.AttachFile(report.Id, "reports/forbidden.docx", "forbidden.docx", DateTime.UtcNow, [], null, default)).Replaced,
                     "Принятый файл нельзя заменить");
                 await repository.SetPaperDelivery(report.Id, true, default);
                 Check((await repository.GetById(report.Id))!.AllDone == true, "Всё сдано только после обеих форм");

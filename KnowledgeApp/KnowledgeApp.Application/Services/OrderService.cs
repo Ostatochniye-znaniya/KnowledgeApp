@@ -3,6 +3,7 @@ using KnowledgeApp.Application.DTOs.Orders;
 using KnowledgeApp.Application.Exceptions;
 using KnowledgeApp.Application.Interfaces;
 using KnowledgeApp.Domain.Entities;
+using KnowledgeApp.Domain.Planning;
 using KnowledgeApp.Domain.Enums;
 using KnowledgeApp.Infrastructure.Repositories;
 using KnowledgeApp.Infrastructure.Storage;
@@ -15,15 +16,17 @@ public class OrderService
     private const int MaxPersonNameLength = 200;
 
     private readonly OrderRepository _repository;
+    private readonly GroupsTestingService _planning;
     private readonly OrderPdfGenerator _pdfGenerator;
     private readonly IFileStorage _storage;
     private readonly ICurrentUserProvider _currentUser;
     private readonly ILogger<OrderService> _logger;
 
     public OrderService(OrderRepository repository, OrderPdfGenerator pdfGenerator, IFileStorage storage,
-        ICurrentUserProvider currentUser, ILogger<OrderService> logger)
+        ICurrentUserProvider currentUser, ILogger<OrderService> logger, GroupsTestingService planning)
     {
         _repository = repository;
+        _planning = planning;
         _pdfGenerator = pdfGenerator;
         _storage = storage;
         _currentUser = currentUser;
@@ -35,11 +38,14 @@ public class OrderService
         if (request == null)
             throw new DocumentValidationException("Данные приказа не переданы");
 
+        if (request.Status is not null && request.Status != OrderStatuses.Draft)
+            throw new DocumentValidationException("Сначала сохраните приказ и проверьте его перед одобрением.");
+
         var order = new OrderModel
         {
             Number = null,
             Name = OrderPdfGenerator.OrderName,
-            Status = RequireStatus(request.Status),
+            Status = OrderStatuses.Draft,
             OrderDate = RequireDate(request.OrderDate, "Дата приказа"),
             EducationControlDepartmentHead = RequireText(request.EducationControlDepartmentHead,
                 "ФИО начальника отдела контроля образовательного процесса", MaxPersonNameLength),
@@ -86,11 +92,6 @@ public class OrderService
                 // Проверка токена также покрывает повтор после неопределённого результата COMMIT.
                 var existing = await _repository.FindCreation(token);
                 if (existing.HasValue) return existing.Value;
-                if (order.Status == OrderStatuses.Issued)
-                {
-                    await _repository.LockNumbers(cancellationToken);
-                    order.Number = await _repository.AllocateNumber(cancellationToken);
-                }
                 await GenerateFile(order, uploaded, cancellationToken);
                 return await _repository.Create(order, DateTime.UtcNow, _currentUser.UserId, token);
             }, cancellationToken);
@@ -104,7 +105,7 @@ public class OrderService
         }
     }
 
-    public async Task<OrderDetailsDto> Sign(int id, CancellationToken ct)
+    public async Task<OrderDetailsDto> Approve(int id, CancellationToken ct)
     {
         var uploaded = new HashSet<string>();
         string? oldKey = null;
@@ -112,15 +113,22 @@ public class OrderService
         {
             await _repository.Write(async () =>
             {
-                await _repository.LockNumbers(ct);
                 var entity = await _repository.LockOrder(id, ct)
                     ?? throw new DocumentNotFoundException("Приказ не найден");
-                if (entity.Status == OrderStatuses.Issued) return true; // Повторное подписание не выдаёт новый номер.
+                if (entity.Status == OrderStatuses.Issued) return true;
                 var model = await _repository.GetDetails(id, ct)
                     ?? throw new DocumentNotFoundException("Приказ не найден");
                 OrderDates.Validate(model);
                 model.Status = OrderStatuses.Issued;
-                model.Number = await _repository.AllocateNumber(ct);
+                model.Number = null;
+                try
+                {
+                    await _planning.StartForOrder(model.SemesterId, ct);
+                }
+                catch (PlanningRuleException e)
+                {
+                    throw new DocumentConflictException(e.Message);
+                }
                 await GenerateFile(model, uploaded, ct);
                 oldKey = entity.FileKey;
                 entity.Status = model.Status;
@@ -226,10 +234,13 @@ public class OrderService
 
     public async Task<DocumentFileDto> OpenFile(int id, CancellationToken cancellationToken)
     {
-        var fileKey = await _repository.GetFileKey(id)
+        var order = await _repository.GetDetails(id, cancellationToken)
             ?? throw new DocumentNotFoundException("Приказ не найден");
 
-        var stream = await _storage.OpenReadAsync(fileKey, cancellationToken)
+        if (order.Status != OrderStatuses.Issued)
+            throw new DocumentAccessException("Скачивание доступно после одобрения приказа.");
+
+        var stream = await _storage.OpenReadAsync(order.FileKey, cancellationToken)
             ?? throw new StoredFileMissingException("Файл приказа не найден в хранилище");
 
         return new DocumentFileDto { Content = stream, FileName = $"order-{id}.pdf" };

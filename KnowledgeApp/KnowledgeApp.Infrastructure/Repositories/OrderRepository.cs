@@ -106,12 +106,6 @@ public class OrderRepository
                 CreatedByName = _context.Users.Where(u => u.Id == o.CreatedByUserId).Select(u => u.Name).FirstOrDefault()
             }).SingleOrDefaultAsync(cancellationToken);
 
-    public Task<string?> GetFileKey(int id) =>
-        _context.Orders.AsNoTracking()
-            .Where(o => o.Id == id)
-            .Select(o => o.FileKey)
-            .SingleOrDefaultAsync();
-
     public Task<int?> FindCreation(string token) => _context.Orders.AsNoTracking()
         .Where(o => o.CreationToken == token).Select(o => (int?)o.Id).SingleOrDefaultAsync();
 
@@ -127,21 +121,6 @@ public class OrderRepository
             await transaction.CommitAsync(ct);
             return result;
         });
-
-    // Единый порядок блокировок: счётчик, затем приказ. Используется созданием и подписанием.
-    public async Task LockNumbers(CancellationToken ct) =>
-        _ = await _context.OrderNumberSequences
-            .FromSqlRaw("SELECT * FROM order_number_sequence WHERE id = 1 FOR UPDATE").ToListAsync(ct);
-
-    public async Task<string> AllocateNumber(CancellationToken ct)
-    {
-        var sequence = _context.OrderNumberSequences.Local.Single(s => s.Id == 1);
-        var legacyNumbers = await _context.Orders.Where(o => o.Status == "issued" && o.Number != null)
-            .Select(o => o.Number).ToListAsync(ct);
-        var maximum = Math.Max(sequence.LastNumber, legacyNumbers.Select(OrderNumber.NumericPart).DefaultIfEmpty().Max());
-        sequence.LastNumber = checked(maximum + 1);
-        return OrderNumber.Format(sequence.LastNumber);
-    }
 
     public async Task<Order?> LockOrder(int id, CancellationToken ct) =>
         (await _context.Orders.FromSqlInterpolated($"SELECT * FROM orders WHERE id = {id} FOR UPDATE")

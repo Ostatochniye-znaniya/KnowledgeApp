@@ -84,7 +84,7 @@ public class OrderPdfGenerator
         requisites.AddCell(RequisiteCell(order.OrderDate.ToString("dd.MM.yyyy"), underlined: true));
         requisites.AddCell(RequisiteCell(string.Empty, underlined: false));
         requisites.AddCell(RequisiteCell("№", underlined: false).SetTextAlignment(TextAlignment.RIGHT));
-        requisites.AddCell(RequisiteCell(order.Number ?? "без номера", underlined: true));
+        requisites.AddCell(RequisiteCell(order.Number ?? "________", underlined: true));
         if (order.Status == "draft") document.Add(Centered("ЧЕРНОВИК", 12).SetFont(bold));
         document.Add(requisites);
 
@@ -133,7 +133,7 @@ public class OrderPdfGenerator
     {
         document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
         document.Add(Line($"Приложение № {number}\nк приказу Московского Политеха\n" +
-                $"от {ShortDate(order.OrderDate)} г. № {order.Number ?? "без номера"}")
+                $"от {ShortDate(order.OrderDate)} г. № {order.Number ?? "________"}")
             .SetMarginLeft(AppendixHeaderOffset)
             .SetMarginBottom(LineHeight * 2));
     }
