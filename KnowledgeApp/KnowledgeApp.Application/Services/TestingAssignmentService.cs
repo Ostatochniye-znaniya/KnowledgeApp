@@ -23,6 +23,7 @@ public sealed class TestingAssignmentService
         CancellationToken cancellationToken)
     {
         var testing = await GetTestingInDepartment(testingId, cancellationToken);
+        var period = await TestingStagePeriod.ForSemester(_context, testing.SemesterId, cancellationToken);
         var approvals = await (
             from approval in _context.TestingTeacherApprovals.AsNoTracking()
             join teacher in _context.Users.AsNoTracking() on approval.TeacherId equals teacher.Id
@@ -42,12 +43,8 @@ public sealed class TestingAssignmentService
             testing.Id,
             testing.Group?.GroupNumber ?? string.Empty,
             testing.Discipline?.Name ?? string.Empty,
-            testing.SelectionPeriodStart.HasValue
-                ? DateOnly.FromDateTime(testing.SelectionPeriodStart.Value)
-                : null,
-            testing.SelectionPeriodEnd.HasValue
-                ? DateOnly.FromDateTime(testing.SelectionPeriodEnd.Value)
-                : null,
+            period?.Start,
+            period?.End,
             testing.RecommendedDate.HasValue ? DateOnly.FromDateTime(testing.RecommendedDate.Value) : null,
             testing.RecommendedPair,
             testing.ScheduledDate.HasValue ? DateOnly.FromDateTime(testing.ScheduledDate.Value) : null,
@@ -83,25 +80,23 @@ public sealed class TestingAssignmentService
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Назначает преподавателей и рекомендацию. Период выбора времени зав. кафедрой не задаёт:
+    /// это 2-й этап выданного приказа ЛПР на семестр проверки (TestingStagePeriod).
+    /// </summary>
     public async Task<TestingTeacherAssignmentDetailsDto> UpdateAssignments(
         int testingId,
-        DateOnly periodStart,
-        DateOnly periodEnd,
         IReadOnlyList<int> teacherIds,
         DateOnly? recommendedDate,
         int? recommendedPair,
         CancellationToken cancellationToken)
     {
-        if (periodEnd < periodStart)
-            throw new DocumentValidationException("Конец периода не может быть раньше его начала.");
         if (teacherIds.Count == 0)
             throw new DocumentValidationException("Назначьте хотя бы одного преподавателя.");
         if (teacherIds.Any(id => id <= 0) || teacherIds.Distinct().Count() != teacherIds.Count)
             throw new DocumentValidationException("Список преподавателей содержит некорректные или повторяющиеся ID.");
         if (recommendedDate.HasValue != recommendedPair.HasValue)
             throw new DocumentValidationException("Рекомендуемые дата и пара задаются вместе.");
-        if (recommendedDate < periodStart || recommendedDate > periodEnd)
-            throw new DocumentValidationException("Рекомендуемая дата должна входить в период проверки.");
         var recommendedSlot = recommendedPair.HasValue
             ? TestingPairSchedule.All.SingleOrDefault(slot => slot.PairNumber == recommendedPair)
               ?? throw new DocumentValidationException("Указан несуществующий номер пары.")
@@ -110,6 +105,14 @@ public sealed class TestingAssignmentService
         var testing = await GetTestingInDepartment(testingId, cancellationToken);
         if (!testing.DisciplineId.HasValue)
             throw new DocumentValidationException("Для тестирования не задана дисциплина.");
+        var period = await TestingStagePeriod.ForSemester(_context, testing.SemesterId, cancellationToken)
+                     ?? throw new DocumentValidationException(TestingStagePeriod.MissingOrderMessage);
+        if (recommendedDate.HasValue && !period.Contains(recommendedDate.Value))
+            throw new DocumentValidationException(
+                "Рекомендуемая дата должна входить в период тестирования " +
+                $"({period.Start:dd.MM.yyyy}–{period.End:dd.MM.yyyy}).");
+        var periodStart = period.Start;
+        var periodEnd = period.End;
 
         var eligibleTeacherIds = await _context.DisciplineTeachers
             .Where(dt => dt.DisciplineId == testing.DisciplineId &&
@@ -128,6 +131,9 @@ public sealed class TestingAssignmentService
         var endDate = periodEnd.ToDateTime(TimeOnly.MinValue);
         var periodChanged = testing.SelectionPeriodStart != startDate ||
                             testing.SelectionPeriodEnd != endDate;
+        // Период теперь задаёт приказ, поэтому выбранное время сбрасывается, только если в него не попадает
+        var scheduleOutsidePeriod = testing.ScheduledDate.HasValue &&
+                                    !period.Contains(DateOnly.FromDateTime(testing.ScheduledDate.Value));
         var newRecommendedDate = recommendedDate?.ToDateTime(TimeOnly.MinValue);
         var recommendationChanged = testing.RecommendedDate != newRecommendedDate ||
                                     testing.RecommendedPair != recommendedPair;
@@ -145,7 +151,7 @@ public sealed class TestingAssignmentService
                 var removed = existing.Where(a => !requestedTeacherIds.Contains(a.TeacherId)).ToList();
                 _context.TestingTeacherApprovals.RemoveRange(removed);
 
-                if (periodChanged)
+                if (scheduleOutsidePeriod)
                 {
                     testing.ScheduledDate = null;
                     testing.ScheduledTime = null;
@@ -183,17 +189,19 @@ public sealed class TestingAssignmentService
                 foreach (var teacherId in teacherIds)
                 {
                     string type, title, message;
-                    if (periodChanged)
-                    {
-                        type = "testing_period_updated";
-                        title = "Изменился период проверки";
-                        message = $"Период выбора времени: {periodStart:dd.MM.yyyy}–{periodEnd:dd.MM.yyyy}.{recommendationSuffix}";
-                    }
-                    else if (!existingTeacherIds.Contains(teacherId))
+                    if (!existingTeacherIds.Contains(teacherId))
                     {
                         type = "testing_assigned";
                         title = "Назначена проверка";
                         message = $"Вам назначена проверка. Выберите пару с {periodStart:dd.MM.yyyy} по {periodEnd:dd.MM.yyyy}.{recommendationSuffix}";
+                    }
+                    else if (scheduleOutsidePeriod || periodChanged)
+                    {
+                        type = "testing_period_updated";
+                        title = "Изменился период проверки";
+                        message = $"Период тестирования по приказу: {periodStart:dd.MM.yyyy}–{periodEnd:dd.MM.yyyy}." +
+                                  (scheduleOutsidePeriod ? " Выбранное время в него не попадает — выберите его заново." : string.Empty) +
+                                  recommendationSuffix;
                     }
                     else if (recommendationChanged)
                     {
@@ -228,7 +236,7 @@ public sealed class TestingAssignmentService
     public IReadOnlyList<TestingPairSlotDto> GetPairSlots() => TestingPairSchedule.All;
 
     /// <summary>
-    /// Проверки для страницы «Выбор преподавателей» в последнем семестре:
+    /// Проверки для страницы «Выбор преподавателей» в текущем семестре (календарь ЛПР):
     /// группы своей кафедры с выбранными дисциплинами (own — назначаем сами, outgoing — нужна заявка)
     /// и заявки от кафедр других факультетов по дисциплинам своей кафедры (incoming).
     /// </summary>
@@ -236,15 +244,10 @@ public sealed class TestingAssignmentService
     {
         var departmentId = RequireDepartment();
 
-        int currentAcademicYear = DateTime.Now.Year;
-        int currentPart = (DateTime.Now.Month >= 9 || DateTime.Now.Month == 1) ? 1 : 2;
-
-        var semesterId = await _context.Semesters
-            .Where(s => s.SemesterYear == currentAcademicYear && s.YearPart == currentPart)
-            .Select(s => (int?)s.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        var semesterId = await TestingStagePeriod.CurrentSemesterId(_context, cancellationToken);
         if (semesterId is null)
             return Array.Empty<DepartmentTestingDto>();
+        var period = await TestingStagePeriod.ForSemester(_context, semesterId, cancellationToken);
 
         var rows = await _context.Testings
             .AsNoTracking()
@@ -266,8 +269,6 @@ public sealed class TestingAssignmentService
                 DisciplineDepartmentName = t.Discipline.Department!.Name,
                 DisciplineFacultyId = t.Discipline.Department.FacultyId,
                 t.ExternalRequestSentAt,
-                t.SelectionPeriodStart,
-                t.SelectionPeriodEnd,
                 t.RecommendedDate,
                 t.RecommendedPair,
                 t.ScheduledDate,
@@ -307,8 +308,8 @@ public sealed class TestingAssignmentService
                     kind,
                     info.ManagingDepartmentId == departmentId,
                     r.ExternalRequestSentAt.HasValue ? ToUtc(r.ExternalRequestSentAt.Value) : null,
-                    r.SelectionPeriodStart.HasValue ? DateOnly.FromDateTime(r.SelectionPeriodStart.Value) : null,
-                    r.SelectionPeriodEnd.HasValue ? DateOnly.FromDateTime(r.SelectionPeriodEnd.Value) : null,
+                    period?.Start,
+                    period?.End,
                     r.RecommendedDate.HasValue ? DateOnly.FromDateTime(r.RecommendedDate.Value) : null,
                     r.RecommendedPair,
                     r.ScheduledDate.HasValue ? DateOnly.FromDateTime(r.ScheduledDate.Value) : null,
