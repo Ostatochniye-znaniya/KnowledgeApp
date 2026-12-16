@@ -67,4 +67,12 @@ public class DeanDocumentsController : DocumentControllerBase
     public Task<IResult> RejectSchedule(int id,
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RejectDocumentRequest? request) =>
         Execute(async () => Results.Json(await _scheduleDocumentService.Reject(id, request?.Comment)));
+
+    [HttpDelete("~/DeanDocuments/DeleteSchedule/{id:int}")]
+    public Task<IResult> DeleteSchedule(int id) =>
+        Execute(async () =>
+        {
+            await _scheduleDocumentService.Delete(id);
+            return Results.NoContent();
+        });
 }

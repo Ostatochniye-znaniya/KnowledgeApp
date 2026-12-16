@@ -40,7 +40,7 @@ public class ScheduleDocumentService
 
         var existing = await _repository.GetByFacultyAndSemester(facultyId, semesterId);
         if (existing?.Status == DocumentStatus.Signed)
-            throw new DocumentConflictException("График на этот семестр уже подписан деканом");
+            throw new DocumentConflictException("График на этот семестр уже одобрен деканом");
 
         using var upload = await PdfUpload.ReadAsync(content, fileName, declaredSize, cancellationToken);
 
@@ -62,7 +62,7 @@ public class ScheduleDocumentService
         if (!result.Saved)
         {
             await DeleteQuietly(key);
-            throw new DocumentConflictException("График изменился во время загрузки (уже подписан или заменён) — обновите страницу");
+            throw new DocumentConflictException("График изменился во время загрузки (уже одобрен или заменён) — обновите страницу");
         }
 
         if (result.PreviousKey != null && result.PreviousKey != key)
@@ -125,6 +125,21 @@ public class ScheduleDocumentService
 
     public Task<ScheduleDocumentDto> Reject(int id, string? comment) =>
         Review(id, DocumentStatus.Rejected, ReportDocumentService.NormalizeComment(comment));
+
+    /// <summary>
+    /// Удаляет график вместе с файлом в хранилище — чтобы пробные и ошибочные графики
+    /// не засоряли систему. Сначала запись, потом объект: если хранилище недоступно,
+    /// останется лишь осиротевший файл (с предупреждением в логе), а не строка без файла.
+    /// </summary>
+    public async Task Delete(int id)
+    {
+        var document = await GetOwnDocument(id);
+
+        if (!await _repository.Delete(id, document.FileKey))
+            throw new DocumentConflictException("График изменился (заменён или уже удалён) — обновите страницу");
+
+        await DeleteQuietly(document.FileKey);
+    }
 
     private async Task<ScheduleDocumentDto> Review(int id, DocumentStatus newStatus, string? comment)
     {

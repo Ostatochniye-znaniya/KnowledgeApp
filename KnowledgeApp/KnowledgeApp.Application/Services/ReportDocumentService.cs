@@ -102,7 +102,7 @@ public class ReportDocumentService
         if (!result.Replaced)
         {
             await DeleteQuietly(key);
-            throw new DocumentConflictException("Отчёт изменился во время загрузки (уже подписан или заменён) — обновите страницу");
+            throw new DocumentConflictException("Отчёт изменился во время загрузки (уже одобрен или заменён) — обновите страницу");
         }
 
         if (result.PreviousKey != null && result.PreviousKey != key)

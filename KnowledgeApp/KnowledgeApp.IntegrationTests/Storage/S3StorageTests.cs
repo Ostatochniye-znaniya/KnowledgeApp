@@ -148,6 +148,54 @@ public class S3StorageTests : IntegrationTestBase, IClassFixture<MinioFixture>
         Assert.Equal(HttpStatusCode.NotFound, download.StatusCode);
     }
 
+    [Fact]
+    public async Task ScheduleDelete_RemovesRecordAndFileFromMinio()
+    {
+        using var client = await CreateAuthedClientWithMinio();
+        using var upload = await UploadSchedule(client, Pdf("пробный график"), "draft.pdf");
+        var id = (await upload.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Assert.Single(await ListKeys());
+
+        using var delete = await client.DeleteAsync($"DeanDocuments/DeleteSchedule/{id}");
+
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        Assert.Empty(await ListKeys());
+        var current = await client.GetFromJsonAsync<JsonElement>($"ScheduleDocument/GetCurrent?semesterId={TestSeed.CurrentSemesterId}");
+        Assert.Equal(JsonValueKind.Null, current.ValueKind);
+        var schedules = await client.GetFromJsonAsync<JsonElement>("DeanDocuments/GetSchedules");
+        Assert.Equal(0, schedules.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ScheduleDelete_SignedSchedule_IsDeletedAndSemesterAcceptsNewUpload()
+    {
+        // Ошибочно одобренный график иначе не заменить: загрузку поверх одобренного бэкенд запрещает
+        using var client = await CreateAuthedClientWithMinio();
+        using var upload = await UploadSchedule(client, Pdf("одобренный"), "signed.pdf");
+        var id = (await upload.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        using (var approve = await client.PostAsync($"DeanDocuments/ApproveSchedule/{id}/approve", null))
+            Assert.Equal(HttpStatusCode.OK, approve.StatusCode);
+
+        using var delete = await client.DeleteAsync($"DeanDocuments/DeleteSchedule/{id}");
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+
+        using var reupload = await UploadSchedule(client, Pdf("исправленный"), "fixed.pdf");
+        Assert.Equal(HttpStatusCode.OK, reupload.StatusCode);
+        var document = await reupload.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("pending", document.GetProperty("status").GetString());
+        Assert.Single(await ListKeys());
+    }
+
+    [Fact]
+    public async Task ScheduleDelete_Unknown_ReturnsNotFound()
+    {
+        using var client = await CreateAuthedClientWithMinio();
+
+        using var delete = await client.DeleteAsync("DeanDocuments/DeleteSchedule/999999");
+
+        Assert.Equal(HttpStatusCode.NotFound, delete.StatusCode);
+    }
+
     private S3FileStorage CreateStorage() =>
         new(_minio.CreateOptions(_bucket), NullLogger<S3FileStorage>.Instance);
 
