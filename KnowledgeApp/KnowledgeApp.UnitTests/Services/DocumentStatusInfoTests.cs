@@ -43,8 +43,8 @@ public class DocumentStatusInfoTests
     }
 
     [Theory]
-    [InlineData(DocumentStatus.Pending, false, "Ожидает подписи")]
-    [InlineData(DocumentStatus.Signed, false, "Подписан")]
+    [InlineData(DocumentStatus.Pending, false, "Ожидает одобрения")]
+    [InlineData(DocumentStatus.Signed, false, "Одобрен")]
     [InlineData(DocumentStatus.Rejected, false, "Отклонён")]
     [InlineData(DocumentStatus.Pending, true, "На проверке")]
     [InlineData(DocumentStatus.Signed, true, "Принят")]

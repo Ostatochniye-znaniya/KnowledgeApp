@@ -41,7 +41,7 @@ public static class AdminProcessState
         (StageApproval, "Согласование времени"),
         (StageApproved, "Время согласовано"),
         (StageReportReview, "Отчёт на проверке"),
-        (StageReportSigned, "Отчёт подписан"),
+        (StageReportSigned, "Отчёт одобрен"),
         (StagePaperSubmitted, "Бумажный отчёт сдан")
     ];
 
@@ -50,7 +50,7 @@ public static class AdminProcessState
         (ReportNotSubmitted, "Не сдан"),
         (ReportElectronicSubmitted, "Электронный сдан"),
         (ReportRejected, "На доработке"),
-        (ReportSigned, "Подписан"),
+        (ReportSigned, "Одобрен"),
         (ReportPaperSubmitted, "Бумажный сдан")
     ];
 
