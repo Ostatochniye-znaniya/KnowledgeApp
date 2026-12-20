@@ -788,6 +788,8 @@ internal static class AnalyticalReportPdfTemplate
             document.Add(abbreviations);
         }
 
+        // Faculty group tables are landscape, as in the sample report.
+        document.GetPdfDocument().SetDefaultPageSize(PageSize.A4.Rotate());
         foreach (var faculty in model.Faculties)
         {
             if (faculty.Index > 1 || model.AbbreviationsAppendixNumber.HasValue)
@@ -968,11 +970,12 @@ internal static class AnalyticalReportPdfTemplate
                 continue;
 
             var label = $"Приложение {appendixNumber}";
-            var x = PageSize.A4.GetWidth() - RightMargin - boldFont.GetWidth(label, BodyFontSize);
+            var (displayWidth, displayHeight) = DisplayedSize(page);
+            var x = displayWidth - RightMargin - boldFont.GetWidth(label, BodyFontSize);
             DrawOnDisplayedPage(page, document, canvas => canvas
                 .BeginText()
                 .SetFontAndSize(boldFont, BodyFontSize)
-                .MoveText(x, PageSize.A4.GetHeight() - 28)
+                .MoveText(x, displayHeight - 28)
                 .ShowText(label)
                 .EndText());
         }
@@ -982,7 +985,7 @@ internal static class AnalyticalReportPdfTemplate
     {
         const float fontSize = 11;
         var label = pageNumber.ToString(CultureInfo.InvariantCulture);
-        var x = (PageSize.A4.GetWidth() - font.GetWidth(label, fontSize)) / 2;
+        var x = (DisplayedSize(page).Width - font.GetWidth(label, fontSize)) / 2;
         DrawOnDisplayedPage(page, document, canvas => canvas
             .BeginText()
             .SetFontAndSize(font, fontSize)
@@ -991,7 +994,15 @@ internal static class AnalyticalReportPdfTemplate
             .EndText());
     }
 
-    // Maps portrait display coordinates to the page's unrotated user space, so labels stay upright.
+    private static (float Width, float Height) DisplayedSize(PdfPage page)
+    {
+        var media = page.GetMediaBox();
+        return NormalizeRotation(page.GetRotation()) % 180 == 0
+            ? (media.GetWidth(), media.GetHeight())
+            : (media.GetHeight(), media.GetWidth());
+    }
+
+    // Maps display coordinates to the page's unrotated user space, so labels stay upright.
     private static void DrawOnDisplayedPage(PdfPage page, PdfDocument document, Action<PdfCanvas> draw)
     {
         var media = page.GetMediaBox();
@@ -1022,8 +1033,8 @@ internal static class AnalyticalReportPdfTemplate
     {
         var source = page.GetCropBox();
         var rotation = NormalizeRotation(page.GetRotation());
-        // The page boxes use unrotated coordinates; the displayed page must be portrait.
-        var target = rotation % 180 == 0 ? PageSize.A4 : PageSize.A4.Rotate();
+        // Keep the source orientation (landscape schedules stay landscape, as in the sample) so the page is filled.
+        var target = source.GetWidth() > source.GetHeight() ? PageSize.A4.Rotate() : PageSize.A4;
         var media = page.GetMediaBox();
         var unit = page.GetPdfObject().GetAsNumber(PdfName.UserUnit)?.FloatValue() ?? 1;
         if (topBand <= 0 &&

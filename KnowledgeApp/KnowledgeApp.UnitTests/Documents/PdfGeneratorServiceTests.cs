@@ -588,8 +588,9 @@ public class PdfGeneratorServiceTests
         {
             var page = pdfDocument.GetPage(pageNumber);
             var size = page.GetPageSizeWithRotation();
-            Assert.Equal(PageSize.A4.GetWidth(), size.GetWidth(), 1);
-            Assert.Equal(PageSize.A4.GetHeight(), size.GetHeight(), 1);
+            var isLandscape = size.GetWidth() > size.GetHeight();
+            Assert.Equal(PageSize.A4.GetWidth(), Math.Min(size.GetWidth(), size.GetHeight()), 1);
+            Assert.Equal(PageSize.A4.GetHeight(), Math.Max(size.GetWidth(), size.GetHeight()), 1);
             if (pageNumber >= orderStart && pageNumber < orderEnd)
                 continue;
 
@@ -598,6 +599,7 @@ public class PdfGeneratorServiceTests
             Assert.DoesNotContain("—", pageText);
             if (pageText.Contains("Шифр", StringComparison.Ordinal))
             {
+                Assert.True(isLandscape, $"Faculty appendix page {pageNumber} must be landscape.");
                 Assert.Contains("направления", pageText);
                 Assert.Contains("Образовательная", pageText);
                 Assert.Contains("Кафедра", pageText);
@@ -819,7 +821,7 @@ public class PdfGeneratorServiceTests
     ];
 
     [Fact]
-    public void GenerateAnalyticalReportPdf_PinsLandscapeAppendixToTopOfPortraitPage()
+    public void GenerateAnalyticalReportPdf_KeepsLandscapeAppendixOnLandscapePage()
     {
         var report = new AnalyticalReportPdfDto
         {
@@ -840,16 +842,20 @@ public class PdfGeneratorServiceTests
 
         using var pdfDocument = new PdfDocument(new PdfReader(new MemoryStream(pdf)));
         float? markerY = null;
+        PdfPage? markerPage = null;
         for (var pageNumber = 1; pageNumber <= pdfDocument.GetNumberOfPages() && markerY is null; pageNumber++)
         {
             var listener = new TextPositionListener("Landscape appendix marker");
-            new iText.Kernel.Pdf.Canvas.Parser.PdfCanvasProcessor(listener)
-                .ProcessPageContent(pdfDocument.GetPage(pageNumber));
+            markerPage = pdfDocument.GetPage(pageNumber);
+            new iText.Kernel.Pdf.Canvas.Parser.PdfCanvasProcessor(listener).ProcessPageContent(markerPage);
             markerY = listener.Y;
         }
 
         Assert.NotNull(markerY);
-        Assert.True(markerY > PageSize.A4.GetHeight() * 0.75f,
+        var media = markerPage!.GetMediaBox();
+        Assert.Equal(PageSize.A4.GetHeight(), media.GetWidth(), 1f);
+        Assert.Equal(PageSize.A4.GetWidth(), media.GetHeight(), 1f);
+        Assert.True(markerY > media.GetHeight() * 0.75f,
             $"Landscape appendix must start near the top of the page, but starts at y={markerY}.");
     }
 
