@@ -22,6 +22,7 @@ public sealed class AnalyticalReportAppendixDocumentDto
     public string Title { get; init; } = string.Empty;
     public byte[] Content { get; init; } = [];
     public bool IsOrder { get; init; }
+    public int? FacultyId { get; init; }
 }
 
 public sealed class AnalyticalReportSectionDto

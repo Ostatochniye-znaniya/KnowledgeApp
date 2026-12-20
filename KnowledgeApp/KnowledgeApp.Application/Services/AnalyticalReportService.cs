@@ -249,7 +249,7 @@ public sealed class AnalyticalReportService
                     on schedule.FacultyId equals faculty.Id
                 where schedule.SemesterId == semesterId && facultyIds.Contains(schedule.FacultyId)
                 orderby faculty.FacultyName, schedule.UploadedAt, schedule.Id
-                select new { schedule.Id, schedule.FileKey, schedule.FileName, faculty.FacultyName })
+                select new { schedule.Id, schedule.FacultyId, schedule.FileKey, schedule.FileName, faculty.FacultyName })
             .ToListAsync(cancellationToken);
 
         foreach (var schedule in schedules)
@@ -266,7 +266,8 @@ public sealed class AnalyticalReportService
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
-                Content = content
+                Content = content,
+                FacultyId = schedule.FacultyId
             });
         }
 

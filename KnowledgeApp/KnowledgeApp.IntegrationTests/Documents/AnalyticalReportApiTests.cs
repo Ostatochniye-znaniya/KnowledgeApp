@@ -349,7 +349,8 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.Contains("(integration-schedule.pdf)", pdfText);
         Assert.Contains("Приложение 1. Приказ", pdfText);
         Assert.Contains("Приложение 2. Список используемых сокращений", pdfText);
-        Assert.Contains("Приложение 3. Таблица результаты проверки остаточных знаний", pdfText);
+        Assert.DoesNotContain("Таблица результаты проверки остаточных знаний", pdfText);
+        Assert.Contains("Приложение 3. График проверки остаточных знаний", pdfText);
         Assert.Contains("UNIVERSITY_UNION_FACULTY", pdfText);
         Assert.Contains("ORDER_APPENDIX_MARKER", pdfText);
         Assert.Contains("SCHEDULE_APPENDIX_MARKER", pdfText);

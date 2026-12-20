@@ -137,6 +137,7 @@ public class PdfGeneratorServiceTests
                 },
                 new AnalyticalReportSectionDto
                 {
+                    FacultyId = 2,
                     FacultyName = "Факультет экономики и управления",
                     StudyProgramCode = "38.05.01",
                     StudyProgramName = "Экономическая безопасность",
@@ -162,7 +163,8 @@ public class PdfGeneratorServiceTests
                 new AnalyticalReportAppendixDocumentDto
                 {
                     Title = "График проверки остаточных знаний обучающихся — Факультет экономики и управления",
-                    Content = OnePagePdf("Appended schedule document", PageSize.A4, rotation: 90)
+                    Content = OnePagePdf("Appended schedule document", PageSize.A4, rotation: 90),
+                    FacultyId = 2
                 },
                 new AnalyticalReportAppendixDocumentDto
                 {
@@ -186,8 +188,8 @@ public class PdfGeneratorServiceTests
         Assert.Contains("2 Результаты проверки остаточных знаний Факультета экономики и управления", text);
         Assert.Contains("Приложение 1. Приказ №579-ОД от 14.05.2026", text);
         Assert.Contains("Приложение 2. Список используемых сокращений", text);
-        Assert.Contains("Приложение 3. Таблица результаты проверки остаточных знаний ИИТ", text);
-        Assert.Contains("Приложение 5. График проверки остаточных знаний обучающихся - Факультет", text);
+        Assert.DoesNotContain("Таблица результаты проверки остаточных знаний", text);
+        Assert.Contains("Приложение 3. График проверки остаточных знаний обучающихся - Факультет", text);
         Assert.Contains("является инструментом мониторинга оценки уровня знаний обучающихся", text);
         Assert.Contains(
             "за весенний семестр 2025/2026 года обучения проводилась во исполнение Приказа №579-ОД от 14.05.2026 " +
@@ -207,7 +209,8 @@ public class PdfGeneratorServiceTests
         Assert.Contains("Из них: 1 ОП бакалавриата, 1 ОП специалитета, 1 ОП магистратуры.", text);
         Assert.Contains("Список используемых сокращений приведен в Приложении 2.", text);
         Assert.Contains("Проверку ОЗ прошли 2 обучающихся (66,7%).", text);
-        Assert.Contains("Подробные результаты по группам приведены в Приложении 3.", text);
+        Assert.DoesNotContain("Подробные результаты по группам", text);
+        Assert.Contains("График ПОЗ по группам и дисциплинам приведен в Приложении 3.", text);
         Assert.DoesNotContain("в срок и в полном объеме", text);
         Assert.Contains("Результаты проверки ОЗ обучающихся ИИТ приведены в таблице 4.", text);
         Assert.Contains("Таблица 4 - Результаты проверки ОЗ обучающихся ИИТ по дисциплинам с формой контроля «экзамен»",
@@ -228,7 +231,7 @@ public class PdfGeneratorServiceTests
         Assert.Contains("Результаты промежуточной аттестации и ПОЗ сопоставлены по 3 позициям из 3 " +
                         "(группа и дисциплина). Критических отклонений не выявлено.", text);
         Assert.Contains("АиУ", text);
-        Assert.Contains("ППС-1, ППС-2", text);
+        Assert.DoesNotContain("ППС-1, ППС-2", text);
         Assert.DoesNotContain("Иванов Иван", text);
         Assert.True(
             text.IndexOf("Appended order document", StringComparison.Ordinal) <
@@ -451,7 +454,7 @@ public class PdfGeneratorServiceTests
             Assert.Contains($"Таблица {tableNumber} -", text);
         Assert.Contains("Результаты проверки ОЗ обучающихся ДИ10 приведены в таблицах 22-23.", text.Replace("- ", "-"));
         Assert.Contains("Приложение 1. Список используемых сокращений", text);
-        Assert.Contains("Приложение 11. Таблица результаты проверки остаточных знаний ДИ10", text);
+        Assert.DoesNotContain("Таблица результаты проверки остаточных знаний", text);
     }
 
     [Fact]
@@ -478,6 +481,7 @@ public class PdfGeneratorServiceTests
                     var assessmentType = disciplineIndex % 2 == 0 ? "Зачёт" : "Экзамен";
                     sections.Add(new AnalyticalReportSectionDto
                     {
+                        FacultyId = facultyIndex,
                         FacultyName = facultyNames[facultyIndex - 1],
                         StudyProgramCode = $"{facultyIndex + 8:D2}.{levels[programIndex % levels.Length]}.{programIndex:D2}",
                         StudyProgramName = $"Информационные системы и технологии {programIndex}",
@@ -538,7 +542,8 @@ public class PdfGeneratorServiceTests
                     Title = "График проверки остаточных знаний обучающихся. Факультет информационных технологий",
                     Content = _service.GenerateTestingSchedulePdf(
                         SyntheticSchedule(sections, facultyNames[1], order.TestingStartDate),
-                        facultyNames[1], 2, "2026, осенний семестр", order.SemesterId)
+                        facultyNames[1], 2, "2026, осенний семестр", order.SemesterId),
+                    FacultyId = 2
                 }
             ]
         };
@@ -583,7 +588,6 @@ public class PdfGeneratorServiceTests
         using var orderDocument = new PdfDocument(new PdfReader(new MemoryStream(orderPdf)));
         var orderStart = FindPage(pdfDocument, "ПРИКАЗЫВАЮ:");
         var orderEnd = orderStart + orderDocument.GetNumberOfPages();
-        var appendixTablePages = 0;
         foreach (var pageNumber in Enumerable.Range(1, pageCount))
         {
             var page = pdfDocument.GetPage(pageNumber);
@@ -597,20 +601,10 @@ public class PdfGeneratorServiceTests
             var pageText = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(page);
             Assert.DoesNotContain("–", pageText);
             Assert.DoesNotContain("—", pageText);
-            if (pageText.Contains("Шифр", StringComparison.Ordinal))
-            {
-                Assert.True(isLandscape, $"Faculty appendix page {pageNumber} must be landscape.");
-                Assert.Contains("направления", pageText);
-                Assert.Contains("Образовательная", pageText);
-                Assert.Contains("Кафедра", pageText);
-                Assert.Contains("ФИО ППС", pageText);
-                Assert.DoesNotContain("ФИО ППС 1 2 3 4 5 6 7", Normalize(pageText));
-                appendixTablePages++;
-            }
-            if (pageText.Contains("Иванова", StringComparison.Ordinal))
-                Assert.Contains("Шифр", pageText);
+            Assert.DoesNotContain("Шифр", pageText);
+            if (pageText.Contains("2026, осенний семестр", StringComparison.Ordinal))
+                Assert.True(isLandscape, $"Schedule appendix page {pageNumber} must stay landscape.");
         }
-        Assert.True(appendixTablePages > groupCounts.Length, "Faculty tables must continue with repeated headers.");
         var finalPageText = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
             pdfDocument.GetPage(pdfDocument.GetNumberOfPages()));
         Assert.Contains("Лист согласования", finalPageText);

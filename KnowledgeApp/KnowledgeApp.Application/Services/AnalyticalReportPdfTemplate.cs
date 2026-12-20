@@ -30,7 +30,6 @@ internal static class AnalyticalReportPdfTemplate
     private const float SummaryTableFontSize = 12;
     private const float SummaryHeaderFontSize = 11;
     private const float ResultTableFontSize = 7;
-    private const float AppendixTableFontSize = 9;
     private const float FirstLineIndent = 35.4f;
     private const float LeftMargin = 85;
     private const float RightMargin = 42;
@@ -51,7 +50,7 @@ internal static class AnalyticalReportPdfTemplate
         var model = ReportModel.Create(report);
         var (bodyPdf, bodyPages) = Render(loadFonts, (document, fonts, pages) =>
             AddBody(document, model, fonts, pages));
-        var (tablesPdf, tablePages) = model.AbbreviationsAppendixNumber.HasValue || model.Faculties.Count > 0
+        var (tablesPdf, tablePages) = model.AbbreviationsAppendixNumber.HasValue
             ? Render(loadFonts, (document, fonts, pages) => AddAppendixTables(document, model, fonts, pages))
             : (Array.Empty<byte>(), new Dictionary<string, int>());
         var bodyPageCount = CountPdfPages(bodyPdf);
@@ -210,15 +209,6 @@ internal static class AnalyticalReportPdfTemplate
             AddContentsAppendixRow(table, orderAppendix, model.Orders[0].Title, Page(OrderKey), fonts);
         if (model.AbbreviationsAppendixNumber is { } abbreviationsAppendix)
             AddContentsAppendixRow(table, abbreviationsAppendix, "Список используемых сокращений", Page(AbbreviationsKey), fonts);
-        foreach (var faculty in model.Faculties)
-        {
-            AddContentsAppendixRow(
-                table,
-                faculty.AppendixNumber,
-                $"Таблица результаты проверки остаточных знаний {faculty.Code}",
-                Page(FacultyAppendixKey(faculty.Index)),
-                fonts);
-        }
 
         for (var index = 0; index < model.OtherDocuments.Count; index++)
         {
@@ -493,9 +483,10 @@ internal static class AnalyticalReportPdfTemplate
             $"{DisciplineCount(creditCount)} с формой контроля «зачет».",
             fonts.Regular);
         AddParagraph(document, FormatAttendanceSentence("Проверку ОЗ прошли", faculty.Attendance), fonts.Regular);
-        AddParagraph(document,
-            $"Подробные результаты по группам приведены в Приложении {faculty.AppendixNumber}.",
-            fonts.Regular);
+        if (faculty.ScheduleAppendixNumber is { } scheduleAppendix)
+            AddParagraph(document,
+                $"График ПОЗ по группам и дисциплинам приведен в Приложении {scheduleAppendix}.",
+                fonts.Regular);
 
         var categories = faculty.Sections
             .GroupBy(section => AssessmentCategory(section.AssessmentType))
@@ -787,59 +778,6 @@ internal static class AnalyticalReportPdfTemplate
 
             document.Add(abbreviations);
         }
-
-        // Faculty group tables are landscape, as in the sample report.
-        document.GetPdfDocument().SetDefaultPageSize(PageSize.A4.Rotate());
-        foreach (var faculty in model.Faculties)
-        {
-            if (faculty.Index > 1 || model.AbbreviationsAppendixNumber.HasValue)
-                document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
-            document.Add(TrackedAppendixLabel(faculty.AppendixNumber, FacultyAppendixKey(faculty.Index), fonts.Bold,
-                pages));
-            document.Add(CenteredLine(faculty.Name.ToUpper(Russian), fonts.Bold, CaptionFontSize).SetMarginBottom(6));
-            document.Add(CreateGroupDetailsTable(model, faculty, fonts));
-        }
-    }
-
-    private static Table CreateGroupDetailsTable(ReportModel model, FacultyModel faculty, Fonts fonts)
-    {
-        var table = new Table(UnitValue.CreatePercentArray([5f, 10f, 16f, 18f, 21f, 12f, 18f]))
-            .SetWidth(UnitValue.CreatePercentValue(100));
-        foreach (var label in new[]
-                 {
-                     "№", "Группа", "Шифр и наименование направления (специальности)", "Образовательная программа",
-                     "Дисциплина", "Кафедра", "ФИО ППС"
-                 })
-            table.AddHeaderCell(AppendixCell(label, fonts.Bold, AppendixTableFontSize, TextAlignment.CENTER));
-
-        var groupNumber = 0;
-        foreach (var group in faculty.Sections
-                     .GroupBy(section => (section.GroupName, section.StudyProgramCode, section.StudyProgramName))
-                     .OrderBy(item => item.Key.GroupName, StringComparer.CurrentCulture)
-                     .ThenBy(item => item.Key.StudyProgramCode, StringComparer.CurrentCulture))
-        {
-            groupNumber++;
-            var rows = group.OrderBy(section => section.DisciplineName, StringComparer.CurrentCulture).ToList();
-            table.AddCell(AppendixCell(groupNumber.ToString(CultureInfo.InvariantCulture), fonts.Regular,
-                AppendixTableFontSize, TextAlignment.LEFT, rows.Count));
-            table.AddCell(AppendixCell(group.Key.GroupName, fonts.Regular, AppendixTableFontSize, TextAlignment.LEFT,
-                rows.Count));
-            table.AddCell(AppendixCell(group.Key.StudyProgramCode, fonts.Regular, AppendixTableFontSize,
-                TextAlignment.LEFT, rows.Count));
-            table.AddCell(AppendixCell(group.Key.StudyProgramName, fonts.Regular, AppendixTableFontSize,
-                TextAlignment.LEFT, rows.Count));
-            foreach (var section in rows)
-            {
-                table.AddCell(AppendixCell(section.DisciplineName, fonts.Regular, AppendixTableFontSize,
-                    TextAlignment.LEFT));
-                table.AddCell(AppendixCell(model.AbbreviationFor(section.DepartmentName), fonts.Regular,
-                    AppendixTableFontSize, TextAlignment.LEFT));
-                table.AddCell(AppendixCell(section.TeacherName, fonts.Regular, AppendixTableFontSize,
-                    TextAlignment.LEFT));
-            }
-        }
-
-        return table;
     }
 
     private static Cell AppendixCell(
@@ -1481,7 +1419,6 @@ internal static class AnalyticalReportPdfTemplate
 
     private static string FacultyKey(int index) => $"faculty:{index}";
 
-    private static string FacultyAppendixKey(int index) => $"appendix:faculty:{index}";
 
     private static string OtherDocumentKey(int index) => $"appendix:document:{index}";
 
@@ -1613,7 +1550,7 @@ internal static class AnalyticalReportPdfTemplate
         string GenitiveName,
         IReadOnlyList<AnalyticalReportSectionDto> Sections,
         Attendance Attendance,
-        int AppendixNumber);
+        int? ScheduleAppendixNumber);
 
     private sealed record ResultRow(AnalyticalReportSectionDto Section, Attendance Attendance, decimal? Score);
 
@@ -1690,6 +1627,11 @@ internal static class AnalyticalReportPdfTemplate
                         string.Equals(NormalizeOrganizationName(item.Name), normalized, StringComparison.OrdinalIgnoreCase))
                     ?.Code ?? CreateOrganizationCode(name);
                 var facultySections = group.ToList();
+                var facultyId = facultySections.Select(section => section.FacultyId)
+                    .FirstOrDefault(id => id.HasValue);
+                var scheduleIndex = facultyId is null
+                    ? -1
+                    : others.FindIndex(document => document.FacultyId == facultyId);
                 faculties.Add(new FacultyModel(
                     faculties.Count + 1,
                     name,
@@ -1697,7 +1639,7 @@ internal static class AnalyticalReportPdfTemplate
                     ToGenitive(name),
                     facultySections,
                     AttendanceByGroups(facultySections),
-                    nextAppendix++));
+                    scheduleIndex >= 0 ? nextAppendix + scheduleIndex : null));
             }
 
             return new ReportModel
