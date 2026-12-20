@@ -346,7 +346,7 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         var pdfText = ReadPdfText(pdf);
         Assert.DoesNotContain("Отчет о проверке остаточных знаний", pdfText);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(pdfText, "График проверки остаточных знаний"));
-        Assert.Contains("(integration-schedule.pdf)", pdfText);
+        Assert.DoesNotContain("integration-schedule.pdf", pdfText);
         Assert.Contains("Приложение 1. Приказ от 01.12.2026", pdfText);
         Assert.DoesNotContain("Приказ №", pdfText);
         Assert.Contains("Приложение 2. Список используемых сокращений", pdfText);

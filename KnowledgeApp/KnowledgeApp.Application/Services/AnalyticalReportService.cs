@@ -250,12 +250,12 @@ public sealed class AnalyticalReportService
                     on schedule.FacultyId equals faculty.Id
                 where schedule.SemesterId == semesterId && facultyIds.Contains(schedule.FacultyId)
                 orderby faculty.FacultyName, schedule.UploadedAt, schedule.Id
-                select new { schedule.Id, schedule.FacultyId, schedule.FileKey, schedule.FileName, faculty.FacultyName })
+                select new { schedule.Id, schedule.FacultyId, schedule.FileKey, faculty.FacultyName })
             .ToListAsync(cancellationToken);
 
         foreach (var schedule in schedules)
         {
-            var title = $"График проверки остаточных знаний обучающихся. {schedule.FacultyName} ({schedule.FileName})";
+            var title = $"График проверки остаточных знаний обучающихся. {schedule.FacultyName}";
             var content = await ReadStoredPdf(title, schedule.FileKey, cancellationToken);
             if (content is null)
             {
