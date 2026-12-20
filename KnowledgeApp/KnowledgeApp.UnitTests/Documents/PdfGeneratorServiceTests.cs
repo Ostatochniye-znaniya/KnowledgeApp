@@ -222,7 +222,7 @@ public class PdfGeneratorServiceTests
                         "Дисциплины с наименьшим результатом (3,0): «Веб-технологии».", text);
         Assert.Contains("Доля неявок по строкам таблицы - 33,3% (1 случай). " +
                         "Следует уделить внимание посещаемости, особенно на ОП «Информатика», где неявок больше всего.", text);
-        Assert.Contains("Выводы и рекомендации Охват проверки в весеннем семестре 2025-2026 учебного года: " +
+        Assert.Contains("Выводы Охват проверки в весеннем семестре 2025-2026 учебного года: " +
                         "3 образовательные программы и 3 учебные группы.", text);
         Assert.Contains("Проверку остаточных знаний прошли 3 обучающихся (75%).", text);
         Assert.Contains("Результаты промежуточной аттестации и ПОЗ сопоставлены по 3 позициям из 3 " +
@@ -558,7 +558,7 @@ public class PdfGeneratorServiceTests
             var start = tableHeadings[index].Index;
             var end = index + 1 < tableHeadings.Count
                 ? tableHeadings[index + 1].Index
-                : text.IndexOf("Выводы и рекомендации", start, StringComparison.Ordinal);
+                : text.IndexOf("Выводы Охват проверки", start, StringComparison.Ordinal);
             var block = text[start..end];
             var totals = block.IndexOf("Всего (чел.):", StringComparison.Ordinal);
             Assert.True(totals >= 0, $"Table {index + 1} must include totals.");
@@ -602,6 +602,7 @@ public class PdfGeneratorServiceTests
                 Assert.Contains("Образовательная", pageText);
                 Assert.Contains("Кафедра", pageText);
                 Assert.Contains("ФИО ППС", pageText);
+                Assert.DoesNotContain("ФИО ППС 1 2 3 4 5 6 7", Normalize(pageText));
                 appendixTablePages++;
             }
             if (pageText.Contains("Иванова", StringComparison.Ordinal))

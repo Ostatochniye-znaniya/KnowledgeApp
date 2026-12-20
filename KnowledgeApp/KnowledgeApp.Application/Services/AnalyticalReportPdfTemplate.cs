@@ -723,7 +723,7 @@ internal static class AnalyticalReportPdfTemplate
 
     private static void AddConclusions(Document document, ReportModel model, Fonts fonts, Dictionary<string, int> pages)
     {
-        document.Add(TrackedHeading("Выводы и рекомендации", ConclusionKey, fonts.Bold, pages));
+        document.Add(TrackedHeading("Выводы", ConclusionKey, fonts.Bold, pages));
         var programCount = CountPrograms(model.Sections).Total;
         var groupCount = CountGroups(model.Sections);
         AddParagraph(document,
@@ -809,9 +809,6 @@ internal static class AnalyticalReportPdfTemplate
                      "Дисциплина", "Кафедра", "ФИО ППС"
                  })
             table.AddHeaderCell(AppendixCell(label, fonts.Bold, AppendixTableFontSize, TextAlignment.CENTER));
-        for (var column = 1; column <= 7; column++)
-            table.AddHeaderCell(AppendixCell(column.ToString(CultureInfo.InvariantCulture), fonts.Bold,
-                AppendixTableFontSize, TextAlignment.CENTER));
 
         var groupNumber = 0;
         foreach (var group in faculty.Sections
