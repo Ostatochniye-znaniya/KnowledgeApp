@@ -229,8 +229,9 @@ public sealed class AnalyticalReportService
 
         foreach (var order in orders)
         {
-            var number = string.IsNullOrWhiteSpace(order.Number) ? order.Id.ToString() : order.Number;
-            var title = $"Приказ №{number} от {order.OrderDate:dd.MM.yyyy} «{order.Name}»";
+            // Номер появляется только у изданного приказа; Id записи БД номером приказа не является.
+            var number = string.IsNullOrWhiteSpace(order.Number) ? string.Empty : $" №{order.Number.Trim()}";
+            var title = $"Приказ{number} от {order.OrderDate:dd.MM.yyyy} «{order.Name}»";
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,

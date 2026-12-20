@@ -204,9 +204,9 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
 
             db.Orders.Add(new Order
             {
-                Number = "TEST-1",
+                Number = null,
                 Name = "Integration order",
-                Status = "issued",
+                Status = "draft",
                 OrderDate = new DateOnly(2026, 12, 1),
                 SemesterId = semesterId,
                 EducationControlDepartmentHead = "Test",
@@ -347,7 +347,8 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.DoesNotContain("Отчет о проверке остаточных знаний", pdfText);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(pdfText, "График проверки остаточных знаний"));
         Assert.Contains("(integration-schedule.pdf)", pdfText);
-        Assert.Contains("Приложение 1. Приказ", pdfText);
+        Assert.Contains("Приложение 1. Приказ от 01.12.2026", pdfText);
+        Assert.DoesNotContain("Приказ №", pdfText);
         Assert.Contains("Приложение 2. Список используемых сокращений", pdfText);
         Assert.DoesNotContain("Таблица результаты проверки остаточных знаний", pdfText);
         Assert.Contains("Приложение 3. График проверки остаточных знаний", pdfText);
