@@ -3,6 +3,7 @@
 @semesterId = 1
 @facultyId = 1
 @analyticalReportId = 1
+@analyticalReportToDelete = REPLACE_WITH_DISPOSABLE_REPORT_ID
 
 ### List reports assigned to the current faculty
 GET {{baseUrl}}/DeanDocuments/GetReports
@@ -48,3 +49,11 @@ Content-Type: application/json
 
 ### Download an analytical report PDF
 GET {{baseUrl}}/LprReports/DownloadAnalyticalReport/{{analyticalReportId}}
+
+### Delete a generated analytical report and its stored PDF (204)
+DELETE {{baseUrl}}/LprReports/DeleteAnalyticalReport/{{analyticalReportToDelete}}
+X-Mock-Role: Lpr
+
+### Delete a non-existent analytical report (404)
+DELETE {{baseUrl}}/LprReports/DeleteAnalyticalReport/0
+X-Mock-Role: Lpr

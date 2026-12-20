@@ -34,7 +34,7 @@ public sealed class GroupsTestingController(GroupsTestingService service, ILogge
     [RequestSizeLimit(TestingHistoryWorkbook.MaxFileBytes + 64 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = TestingHistoryWorkbook.MaxFileBytes)]
     public Task<IResult> ImportHistory([FromForm] IFormFile? file,
-        [FromServices] TestingHistoryImportAccess access, CancellationToken ct) => Execute(async () =>
+        [FromServices] LprOperationAccess access, CancellationToken ct) => Execute(async () =>
     {
         if (!await access.IsAllowed(HttpContext, ct))
             return Results.Json(new { error = "Историю тестирований может загрузить ЛПР. Проверьте вход и роль." },

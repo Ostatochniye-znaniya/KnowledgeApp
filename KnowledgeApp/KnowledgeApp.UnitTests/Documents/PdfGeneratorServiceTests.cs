@@ -1,4 +1,4 @@
-using KnowledgeApp.Application.DTOs;
+﻿using KnowledgeApp.Application.DTOs;
 using KnowledgeApp.Application.Services;
 using KnowledgeApp.Domain.Entities;
 using iText.IO.Font;
@@ -71,15 +71,17 @@ public class PdfGeneratorServiceTests
     }
 
     [Fact]
-    public void GenerateAnalyticalReportPdf_ContainsAssessmentAndTestingResults()
+    public void GenerateAnalyticalReportPdf_FollowsSampleStructure()
     {
         var report = new AnalyticalReportPdfDto
         {
             Period = "весенний семестр 2025/2026 учебного года",
-            FacultyName = "Институт информационных технологий",
+            FacultyName = "Все факультеты",
             GeneratedAt = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc),
             OrderNumber = "579-ОД",
             OrderDate = new DateOnly(2026, 5, 14),
+            OrderName = "О проведении проверки остаточных знаний обучающихся",
+            EducationControlDepartmentHead = "Карпова Е.А.",
             TestingStartDate = new DateOnly(2026, 5, 14),
             TestingEndDate = new DateOnly(2026, 7, 10),
             Sections =
@@ -94,6 +96,7 @@ public class PdfGeneratorServiceTests
                     GroupName = "221-321",
                     DisciplineName = "Базы данных",
                     AssessmentType = "Экзамен",
+                    RosterStudentCount = 2,
                     Students =
                     [
                         new AnalyticalStudentResultDto
@@ -114,12 +117,13 @@ public class PdfGeneratorServiceTests
                 new AnalyticalReportSectionDto
                 {
                     FacultyName = "Институт информационных технологий",
-                    StudyProgramCode = "09.03.01",
+                    StudyProgramCode = "09.04.01",
                     StudyProgramName = "Информатика",
                     DepartmentName = "Кафедра ИТ",
                     GroupName = "221-322",
                     DisciplineName = "Веб-технологии",
                     AssessmentType = "Экзамен",
+                    RosterStudentCount = 1,
                     Students =
                     [
                         new AnalyticalStudentResultDto
@@ -127,19 +131,20 @@ public class PdfGeneratorServiceTests
                             StudentNumber = 1,
                             StudentName = "Смирнов Сергей",
                             InterimAssessment = "3",
-                            TestingResult = "80"
+                            TestingResult = "60"
                         }
                     ]
                 },
                 new AnalyticalReportSectionDto
                 {
-                    FacultyName = "Факультет экономики",
-                    StudyProgramCode = "38.03.01",
-                    StudyProgramName = "Экономика",
+                    FacultyName = "Факультет экономики и управления",
+                    StudyProgramCode = "38.05.01",
+                    StudyProgramName = "Экономическая безопасность",
                     DepartmentName = "Кафедра экономики",
                     GroupName = "231-321",
                     DisciplineName = "Экономическая теория",
                     AssessmentType = "Зачёт",
+                    RosterStudentCount = 1,
                     Students =
                     [
                         new AnalyticalStudentResultDto
@@ -156,73 +161,340 @@ public class PdfGeneratorServiceTests
             [
                 new AnalyticalReportAppendixDocumentDto
                 {
-                    Title = "Приказ текущего семестра",
-                    Content = OnePagePdf("Appended system document")
+                    Title = "График проверки остаточных знаний обучающихся. Факультет экономики и управления",
+                    Content = OnePagePdf("Appended schedule document", PageSize.A4, rotation: 90)
+                },
+                new AnalyticalReportAppendixDocumentDto
+                {
+                    Title = "Приказ №579-ОД от 14.05.2026 «О проведении проверки остаточных знаний обучающихся»",
+                    Content = OnePagePdf("Appended order document"),
+                    IsOrder = true
                 }
             ]
         };
 
         var pdf = _service.GenerateAnalyticalReportPdf(report);
-        var text = DocumentText.FromPdf(pdf, out var pageCount);
+        var text = Normalize(DocumentText.FromPdf(pdf, out var pageCount));
 
-        Assert.Contains("АНАЛИТИЧЕСКИЙ ОТЧЁТ", text);
-        Assert.Contains("Содержание", text);
-        Assert.Contains("Введение 3", text);
-        Assert.Contains("Введение. Сводные результаты проверки", text);
+        Assert.Contains("АНАЛИТИЧЕСКИЙ ОТЧЕТ", text);
+        Assert.Contains("УТВЕРЖДАЮ", text);
+        Assert.Contains("Москва 2026", text);
+        Assert.Contains("№ Наименование Стр.", text);
+        Assert.Contains("1 Результаты проверки остаточных знаний Института информационных технологий", text);
+        Assert.Contains("2 Результаты проверки остаточных знаний Факультета экономики и управления", text);
+        Assert.Contains("Приложение 1. Приказ №579-ОД от 14.05.2026", text);
+        Assert.Contains("Приложение 2. Список используемых сокращений", text);
+        Assert.Contains("Приложение 3. Таблица результаты проверки остаточных знаний ИИТ", text);
+        Assert.Contains("Приложение 5. График проверки остаточных знаний обучающихся. Факультет", text);
         Assert.Contains("является инструментом мониторинга оценки уровня знаний обучающихся", text);
-        Assert.Contains("весенний семестр 2025/2026 года обучения", text);
-        Assert.Contains("Приказа №579-ОД от 14.05.2026", text);
+        Assert.Contains(
+            "за весенний семестр 2025/2026 года обучения проводилась во исполнение Приказа №579-ОД от 14.05.2026 " +
+            "«О проведении проверки остаточных знаний обучающихся» (Приложение 1).",
+            text);
         Assert.Contains("Период проведения проверки: с 14.05.2026 по 10.07.2026.", text);
-        Assert.Contains("Результаты проверки остаточных знаний Институт информационных технологий", text);
-        Assert.Contains("учебных групп — 2", text);
-        Assert.Contains("экзамен — 2, зачёт — 0", text);
-        Assert.Contains("Число обучающихся, по которым есть записи, — 3", text);
-        Assert.Contains("тестовый результат сохранён для 2", text);
-        Assert.Contains("недопуск и неявка в переданных данных отдельно не указаны", text);
-        Assert.Contains("Сводка по факультетам и институтам", text);
-        Assert.Contains("Выводы", text);
-        Assert.DoesNotContain("Приложение. График ПОЗ", text);
-        Assert.DoesNotContain("График ПОЗ — Факультет экономики", text);
-        Assert.Contains("Приложение 1. Сводные таблицы результатов проверки", text);
-        Assert.Contains("Приложение 2. Список сокращений", text);
-        Assert.Contains("Приложение 3. Сведения по учебным группам", text);
-        Assert.Contains("АОиАТП", text);
-        Assert.Contains("Электротехника", text);
+        Assert.Contains("1) Институт информационных технологий (далее – ИИТ) – 2 учебные группы.", text);
+        Assert.Contains("2) Факультет экономики и управления (далее – ФЭиУ) – 1 учебная группа.", text);
+        Assert.Contains("Таблица 1 – Количество обучающихся, принявших участие в проверке остаточных знаний", text);
+        Assert.Contains("Всего по Университету: 4 75% 0% 25%", text);
+        Assert.Contains("Таблица 2 – Количество групп, дисциплин, форм контроля", text);
+        Assert.Contains("Итого: 3 3 2 1", text);
+        Assert.Contains("Из них: 2 дисциплины с формой контроля «экзамен» и 1 дисциплина с формой контроля «зачет».",
+            text);
+        Assert.Contains("Таблица 3 – Количество образовательных программ", text);
+        Assert.Contains("Итого: 3 1 1 1", text);
+        Assert.Contains("Из них: 1 ОП бакалавриата, 1 ОП специалитета, 1 ОП магистратуры.", text);
+        Assert.Contains("Список используемых сокращений приведен в Приложении 2.", text);
+        Assert.Contains("Проверку ОЗ прошли 2 обучающихся (66,7%).", text);
+        Assert.Contains("ИИТ провел проверку ОЗ обучающихся в срок и в полном объеме – Приложение 3.", text);
+        Assert.Contains("Результаты проверки ОЗ обучающихся ИИТ приведены в таблице 4.", text);
+        Assert.Contains("Таблица 4 – Результаты проверки ОЗ обучающихся ИИТ по дисциплинам с формой контроля «экзамен»",
+            text);
+        Assert.Contains("Таблица 5 – Результаты проверки ОЗ обучающихся ФЭиУ по дисциплинам с формой контроля «зачет»",
+            text);
+        Assert.Contains("1. ОП «Информатика»", text);
+        Assert.Contains("221-321 Базы данных 4,5 5,0 2 1 0 1", text);
+        Assert.Contains("231-321 Экономическая теория 100% 100% 1 1 0 0", text);
+        Assert.Contains("Выводы и рекомендации", text);
+        Assert.Contains("Критических отклонений в ходе проведенного анализа не выявлено.", text);
         Assert.Contains("АиУ", text);
-        Assert.Contains("ППС-1", text);
-        Assert.Contains("ППС-2", text);
-        Assert.Contains("Приказ текущего семестра", text);
-        Assert.Contains("Appended system document", text);
-        Assert.Contains("Лист согласования", text);
-        Assert.Contains("а не успеваемость всего контингента", text);
-        Assert.Contains("весенний семестр 2025/2026", text);
-        Assert.Contains("результаты по дисциплинам с формой контроля", text);
-        Assert.Contains("Средний балл", text);
-        Assert.Contains("Промежуточная", text);
-        Assert.Contains("1.1.", text);
-        Assert.Contains("1.2.", text);
-        Assert.Contains("221-321", text);
-        Assert.Contains("221-322", text);
-        Assert.Contains("Всего в группе", text);
-        Assert.Contains("Прошли", text);
-        Assert.Contains("Не допущены", text);
-        Assert.Contains("Не явились", text);
-        Assert.Contains("92", text);
-        Assert.Contains("4,5", text);
+        Assert.Contains("ППС-1, ППС-2", text);
         Assert.DoesNotContain("Иванов Иван", text);
-        Assert.DoesNotContain("Петров Пётр", text);
-        Assert.Contains("Без результата тестирования", text);
-        Assert.Contains("Есть результат тестирования", text);
-        Assert.Contains("Стр. 1", text);
-        Assert.True(pageCount >= 9, $"Expected a full report and appended PDF, got {pageCount} pages.");
+        Assert.True(
+            text.IndexOf("Appended order document", StringComparison.Ordinal) <
+            text.IndexOf("Appended schedule document", StringComparison.Ordinal));
+        Assert.True(
+            text.IndexOf("Appended schedule document", StringComparison.Ordinal) <
+            text.LastIndexOf("Лист согласования", StringComparison.Ordinal));
 
-        using var pdfDocument = new iText.Kernel.Pdf.PdfDocument(
-            new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        Assert.True(pdfDocument.GetPage(1).GetPageSize().GetWidth() <
-                    pdfDocument.GetPage(1).GetPageSize().GetHeight());
-        Assert.Contains(Enumerable.Range(1, pdfDocument.GetNumberOfPages()), page =>
-            pdfDocument.GetPage(page).GetPageSize().GetWidth() >
-            pdfDocument.GetPage(page).GetPageSize().GetHeight());
+        using var pdfDocument = new PdfDocument(new PdfReader(new MemoryStream(pdf)));
+        var orderPageText = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
+            pdfDocument.GetPage(FindPage(pdfDocument, "Appended order document")));
+        Assert.Contains("Приложение 1", orderPageText);
+        var finalPageText = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
+            pdfDocument.GetPage(pageCount));
+        Assert.Contains("Начальник отдела контроля", finalPageText);
+        Assert.Contains("Карпова Е.А.", finalPageText);
+        Assert.Contains("подпись", finalPageText);
+        Assert.Contains(pageCount.ToString(), finalPageText);
+    }
+
+    [Fact]
+    public void GenerateAnalyticalReportPdf_WithNoStudentRecords_DoesNotCalculatePercentages()
+    {
+        var report = new AnalyticalReportPdfDto
+        {
+            Period = "осенний семестр 2025/2026 учебного года",
+            FacultyName = "Институт информационных технологий",
+            GeneratedAt = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc),
+            Sections =
+            [
+                new AnalyticalReportSectionDto
+                {
+                    FacultyName = "Институт информационных технологий",
+                    StudyProgramCode = "09.03.01",
+                    StudyProgramName = "Информатика",
+                    DepartmentName = "Кафедра ИТ",
+                    GroupName = "221-321",
+                    DisciplineName = "Базы данных",
+                    AssessmentType = "Экзамен"
+                }
+            ]
+        };
+
+        var text = Normalize(DocumentText.FromPdf(_service.GenerateAnalyticalReportPdf(report)));
+
+        Assert.Contains("Всего по Университету: 0 - - -", text);
+        Assert.Contains("Данных для сравнения результатов промежуточной аттестации", text);
+        Assert.DoesNotContain("NaN", text);
+        Assert.DoesNotContain("Infinity", text);
+    }
+
+    [Fact]
+    public void GenerateAnalyticalReportPdf_DerivesAttendanceAndDeviations()
+    {
+        var report = new AnalyticalReportPdfDto
+        {
+            Period = "осенний семестр 2026/2027 учебного года",
+            FacultyName = "Демо-институт",
+            GeneratedAt = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc),
+            Sections =
+            [
+                new AnalyticalReportSectionDto
+                {
+                    FacultyName = "Демо-институт",
+                    StudyProgramCode = "09.03.01",
+                    StudyProgramName = "Информатика",
+                    GroupName = "101-01",
+                    DisciplineName = "Алгоритмы",
+                    AssessmentType = "Экзамен",
+                    RosterStudentCount = 5,
+                    Students =
+                    [
+                        new AnalyticalStudentResultDto { StudentNumber = 1, InterimAssessment = "5", TestingResult = "40" },
+                        new AnalyticalStudentResultDto { StudentNumber = 2, InterimAssessment = "5", TestingResult = "45" },
+                        new AnalyticalStudentResultDto { StudentNumber = 3, InterimAssessment = "2" },
+                        new AnalyticalStudentResultDto { StudentNumber = 4, InterimAssessment = "4" }
+                    ]
+                }
+            ]
+        };
+
+        var text = Normalize(DocumentText.FromPdf(_service.GenerateAnalyticalReportPdf(report)));
+
+        Assert.Contains("Проверку ОЗ прошли 2 обучающихся (40%). Не допущены к тестированию 1 обучающихся (20%). " +
+                        "Не явилось на тестирование 2 обучающихся (40%).", text);
+        Assert.Contains("101-01 Алгоритмы 4,0 2,0 5 2 1 2", text);
+        Assert.Contains("выявил отклонения между результатами промежуточной аттестации и результатами проверки по 1 " +
+                        "дисциплине", text);
+    }
+
+    [Fact]
+    public void GenerateAnalyticalReportPdf_CreatesSeparateTableRangesForManyFaculties()
+    {
+        var sections = Enumerable.Range(1, 10)
+            .SelectMany(facultyIndex => new[] { "Экзамен", "Зачёт" }
+                .Select((assessmentType, assessmentIndex) => new AnalyticalReportSectionDto
+                {
+                    FacultyName = $"Демо-институт {facultyIndex:D2}",
+                    StudyProgramCode = $"09.03.{facultyIndex:D2}",
+                    StudyProgramName = $"Программа {facultyIndex:D2}",
+                    GroupName = $"{facultyIndex:D3}-{assessmentIndex + 1:D2}",
+                    DisciplineName = $"Дисциплина {assessmentIndex + 1}",
+                    AssessmentType = assessmentType,
+                    Students =
+                    [
+                        new AnalyticalStudentResultDto
+                        {
+                            StudentNumber = 1,
+                            InterimAssessment = assessmentType == "Зачёт" ? "Зачтено" : "4",
+                            TestingResult = (60 + facultyIndex).ToString()
+                        }
+                    ]
+                }))
+            .ToList();
+        var report = new AnalyticalReportPdfDto
+        {
+            Period = "осенний семестр 2026/2027 учебного года",
+            FacultyName = "Все факультеты",
+            GeneratedAt = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc),
+            Sections = sections
+        };
+
+        var text = Normalize(DocumentText.FromPdf(_service.GenerateAnalyticalReportPdf(report)));
+        var tableHeadings = System.Text.RegularExpressions.Regex.Matches(text, @"Таблица \d+ –");
+
+        Assert.Equal(23, tableHeadings.Count);
+        for (var tableNumber = 1; tableNumber <= 23; tableNumber++)
+            Assert.Contains($"Таблица {tableNumber} –", text);
+        Assert.Contains("Результаты проверки ОЗ обучающихся ДИ10 приведены в таблицах 22-23.", text.Replace("- ", "-"));
+        Assert.Contains("Приложение 1. Список используемых сокращений", text);
+        Assert.Contains("Приложение 11. Таблица результаты проверки остаточных знаний ДИ10", text);
+    }
+
+    [Fact]
+    public void GenerateAnalyticalReportPdf_WithSampleSizedSyntheticData_PaginatesTablesAndAppendices()
+    {
+        var sections = new List<AnalyticalReportSectionDto>();
+        var groupCounts = new[] { 11, 9, 13, 29, 41, 42, 17, 21, 15, 5 };
+        var facultyNames = new[]
+        {
+            "Факультет базовых компетенций", "Факультет информационных технологий", "Факультет машиностроения",
+            "Факультет урбанистики и городского хозяйства", "Факультет химической технологии и биотехнологии",
+            "Факультет экономики и управления", "Полиграфический институт", "Транспортный факультет",
+            "Институт издательского дела и журналистики", "Институт графики и искусства книги имени В.А. Фаворского"
+        };
+        var levels = new[] { "03", "03", "05", "04" };
+        for (var facultyIndex = 1; facultyIndex <= 10; facultyIndex++)
+        {
+            for (var groupIndex = 1; groupIndex <= groupCounts[facultyIndex - 1]; groupIndex++)
+            {
+                var programIndex = (groupIndex - 1) / 5 + 1;
+                var disciplineCount = facultyIndex <= 3 && groupIndex == groupCounts[facultyIndex - 1] ? 1 : 2;
+                for (var disciplineIndex = 1; disciplineIndex <= disciplineCount; disciplineIndex++)
+                {
+                    var assessmentType = disciplineIndex % 2 == 0 ? "Зачёт" : "Экзамен";
+                    sections.Add(new AnalyticalReportSectionDto
+                    {
+                        FacultyName = facultyNames[facultyIndex - 1],
+                        StudyProgramCode = $"{facultyIndex + 8:D2}.{levels[programIndex % levels.Length]}.{programIndex:D2}",
+                        StudyProgramName = $"Информационные системы и технологии {programIndex}",
+                        DepartmentName = disciplineIndex == 1
+                            ? "Кафедра \"Информационные системы и технологии\""
+                            : "Кафедра \"Аппаратурное оформление и автоматизация технологических производств имени профессора М.Б. Генералова\"",
+                        TeacherName = "Иванова А.А., Петров П.П.",
+                        GroupName = $"{200 + facultyIndex}-{groupIndex:D3}",
+                        DisciplineName = disciplineIndex == 1
+                            ? "Проектирование информационных систем"
+                            : "Базы данных и методы анализа",
+                        AssessmentType = assessmentType,
+                        RosterStudentCount = 25,
+                        Students = Enumerable.Range(1, 25)
+                            .Select(studentIndex => new AnalyticalStudentResultDto
+                            {
+                                StudentNumber = facultyIndex * 100000 + groupIndex * 100 + studentIndex,
+                                StudentName = $"Тестовый обучающийся {studentIndex}",
+                                InterimAssessment = assessmentType == "Зачёт"
+                                    ? studentIndex % 9 == 0 ? "Не зачтено" : "Зачтено"
+                                    : (studentIndex % 9 == 0 ? 2 : 3 + studentIndex % 3).ToString(),
+                                TestingResult = studentIndex % 9 == 0 || studentIndex % 11 == 0
+                                    ? null
+                                    : (50 + (studentIndex * 7 + groupIndex) % 50).ToString()
+                            })
+                            .ToList()
+                    });
+                }
+            }
+        }
+
+        var report = new AnalyticalReportPdfDto
+        {
+            Period = "осенний семестр 2026/2027 учебного года",
+            FacultyName = "Все факультеты",
+            GeneratedAt = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc),
+            OrderNumber = "1218-ОД",
+            OrderDate = new DateOnly(2026, 10, 16),
+            OrderName = "О проведении проверки остаточных знаний обучающихся",
+            TestingStartDate = new DateOnly(2026, 11, 1),
+            TestingEndDate = new DateOnly(2026, 12, 1),
+            Sections = sections,
+            AppendixDocuments =
+            [
+                new AnalyticalReportAppendixDocumentDto
+                {
+                    Title = "Приказ №1218-ОД от 16.10.2026 «О проведении проверки остаточных знаний обучающихся»",
+                    Content = SyntheticOrderPdf(sections),
+                    IsOrder = true
+                },
+                new AnalyticalReportAppendixDocumentDto
+                {
+                    Title = "График проверки остаточных знаний обучающихся. Факультет информационных технологий",
+                    Content = _service.GenerateTestingSchedulePdf(
+                        SyntheticSchedule(sections, facultyNames[1]), facultyNames[1], 2, "2026, осенний семестр", 4)
+                }
+            ]
+        };
+
+        var pdf = _service.GenerateAnalyticalReportPdf(report);
+        if (Environment.GetEnvironmentVariable("ANALYTICAL_REPORT_PREVIEW_PATH") is { Length: > 0 } previewPath)
+            File.WriteAllBytes(previewPath, pdf);
+        var text = Normalize(DocumentText.FromPdf(pdf, out var pageCount));
+
+        Assert.Equal(403, sections.Count);
+        Assert.Equal(203, sections.Select(section => section.GroupName).Distinct().Count());
+        Assert.Equal(23, System.Text.RegularExpressions.Regex.Matches(text, @"Таблица \d+ –").Count);
+        Assert.Contains("Продолжение Таблицы", text);
+        Assert.Contains("В ПОЗ участвовали обучающиеся из 203 учебных групп", text);
+        Assert.Contains("по 403 дисциплинам", text);
+        Assert.Contains("Факультета урбанистики и городского хозяйства", text);
+        Assert.Contains("(далее – ФУиГХ)", text);
+        Assert.Contains("АОиАТП", text);
+        Assert.Contains("ПРИКАЗ", text);
+        Assert.Contains("Перечень учебных групп", text);
+        Assert.Contains("График проверки остаточных знаний 2026, осенний семестр", text);
+        Assert.Contains($"Лист согласования {pageCount}", text);
+
+        using var pdfDocument = new PdfDocument(new PdfReader(new MemoryStream(pdf)));
+        var appendixTablePages = 0;
+        foreach (var pageNumber in Enumerable.Range(1, pageCount))
+        {
+            var page = pdfDocument.GetPage(pageNumber);
+            var size = page.GetPageSizeWithRotation();
+            Assert.Equal(PageSize.A4.GetWidth(), size.GetWidth(), 1);
+            Assert.Equal(PageSize.A4.GetHeight(), size.GetHeight(), 1);
+            var pageText = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(page);
+            if (pageText.Contains("Шифр", StringComparison.Ordinal))
+            {
+                Assert.Contains("направления", pageText);
+                Assert.Contains("Образовательная", pageText);
+                Assert.Contains("Кафедра", pageText);
+                Assert.Contains("ФИО ППС", pageText);
+                appendixTablePages++;
+            }
+            if (pageText.Contains("Иванова", StringComparison.Ordinal))
+                Assert.Contains("Шифр", pageText);
+        }
+        Assert.True(appendixTablePages > groupCounts.Length, "Faculty tables must continue with repeated headers.");
+        var finalPageText = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
+            pdfDocument.GetPage(pdfDocument.GetNumberOfPages()));
+        Assert.Contains("Лист согласования", finalPageText);
+        Assert.Contains("Начальник отдела контроля", finalPageText);
+        Assert.Contains("Начальник Центра", finalPageText);
+        Assert.Contains(pageCount.ToString(), finalPageText);
+    }
+
+    private static string Normalize(string text) =>
+        string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static int FindPage(PdfDocument document, string marker)
+    {
+        for (var pageNumber = 1; pageNumber <= document.GetNumberOfPages(); pageNumber++)
+        {
+            if (iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(document.GetPage(pageNumber))
+                .Contains(marker, StringComparison.Ordinal))
+                return pageNumber;
+        }
+
+        throw new InvalidOperationException($"Page with '{marker}' was not found.");
     }
 
     [Fact]
@@ -320,21 +592,23 @@ public class PdfGeneratorServiceTests
         Assert.Contains("Введение", text);
         Assert.Contains("Оригинальный текст введения", text);
         Assert.Contains("Сводные результаты проверки", text);
-        Assert.Contains("По данным сводки: списочный состав — 100; прошли проверку — 79 (78,9%)", text);
-        Assert.Contains("По сводным данным: учебных групп — 1; сочетаний", text);
-        Assert.Contains("экзамен — 1; зачёт — 0.", text);
-        Assert.Contains("Количество образовательных программ — 1", text);
-        Assert.Contains("учебных групп — 1", text);
-        Assert.Contains("сочетаний «группа — дисциплина» — 1", text);
+        Assert.Contains("По данным сводки: списочный состав - 100; прошли проверку - 79 (78,9%)", text);
+        Assert.Contains("По сводным данным: учебных групп - 1; сочетаний", text);
+        Assert.Contains("экзамен - 1; зачёт - 0.", text);
+        Assert.Contains("Количество образовательных программ - 1", text);
+        Assert.Contains("учебных групп - 1", text);
+        Assert.Contains("сочетаний «группа - дисциплина» - 1", text);
         Assert.Contains("Промежуточная аттестация, средний балл: 4,5", text);
         Assert.Contains("тестирование, средний балл: 4,7", text);
-        Assert.Contains("Число прошедших проверку ОЗ — 79 (78,9%)", text);
-        Assert.Contains("число не допущенных к тестированию — 12 (11,7%)", text);
-        Assert.Contains("число не явившихся — 9 (9,4%)", text);
+        Assert.Contains("Число прошедших проверку ОЗ - 79 (78,9%)", text);
+        Assert.Contains("число не допущенных к тестированию - 12 (11,7%)", text);
+        Assert.Contains("число не явившихся - 9 (9,4%)", text);
         Assert.Contains("Результаты представлены в таблицах 4", text);
         Assert.DoesNotContain("Оригинальное описание раздела факультета", text);
         Assert.DoesNotContain("Оригинальный анализ результатов таблицы 4", text);
-        Assert.Contains("Списочный состав — 100; учебных групп — 1", text);
+        Assert.Contains("Списочный состав - 100; учебных групп - 1", text);
+        Assert.DoesNotContain("—", text);
+        Assert.DoesNotContain("–", text);
         Assert.Contains("Таблица 1", text);
         Assert.Contains("Таблица 2", text);
         Assert.Contains("Таблица 3", text);
@@ -409,12 +683,132 @@ public class PdfGeneratorServiceTests
         Row(3, "221-322", "Базы данных", "Петров П.П.", new DateTime(2026, 11, 24), new TimeSpan(12, 40, 0)),
     ];
 
-    private static byte[] OnePagePdf(string text)
+    [Fact]
+    public void GenerateAnalyticalReportPdf_PinsLandscapeAppendixToTopOfPortraitPage()
+    {
+        var report = new AnalyticalReportPdfDto
+        {
+            Period = "осенний семестр 2026/2027 учебного года",
+            FacultyName = "Все факультеты",
+            GeneratedAt = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc),
+            AppendixDocuments =
+            [
+                new AnalyticalReportAppendixDocumentDto
+                {
+                    Title = "График проверки остаточных знаний обучающихся",
+                    Content = OnePagePdf("Landscape appendix marker", PageSize.A4.Rotate())
+                }
+            ]
+        };
+
+        var pdf = _service.GenerateAnalyticalReportPdf(report);
+
+        using var pdfDocument = new PdfDocument(new PdfReader(new MemoryStream(pdf)));
+        float? markerY = null;
+        for (var pageNumber = 1; pageNumber <= pdfDocument.GetNumberOfPages() && markerY is null; pageNumber++)
+        {
+            var listener = new TextPositionListener("Landscape appendix marker");
+            new iText.Kernel.Pdf.Canvas.Parser.PdfCanvasProcessor(listener)
+                .ProcessPageContent(pdfDocument.GetPage(pageNumber));
+            markerY = listener.Y;
+        }
+
+        Assert.NotNull(markerY);
+        Assert.True(markerY > PageSize.A4.GetHeight() * 0.75f,
+            $"Landscape appendix must start near the top of the page, but starts at y={markerY}.");
+    }
+
+    private sealed class TextPositionListener(string marker) : iText.Kernel.Pdf.Canvas.Parser.Listener.IEventListener
+    {
+        public float? Y { get; private set; }
+
+        public void EventOccurred(iText.Kernel.Pdf.Canvas.Parser.Data.IEventData data,
+            iText.Kernel.Pdf.Canvas.Parser.EventType type)
+        {
+            if (data is iText.Kernel.Pdf.Canvas.Parser.Data.TextRenderInfo info && info.GetText().Contains(marker))
+                Y ??= info.GetBaseline().GetStartPoint().Get(1);
+        }
+
+        public ICollection<iText.Kernel.Pdf.Canvas.Parser.EventType> GetSupportedEvents() =>
+            new[] { iText.Kernel.Pdf.Canvas.Parser.EventType.RENDER_TEXT };
+    }
+
+    private static List<TestingScheduleDto> SyntheticSchedule(
+        IEnumerable<AnalyticalReportSectionDto> sections, string facultyName) =>
+        sections.Where(section => section.FacultyName == facultyName)
+            .Select((section, index) => new TestingScheduleDto
+            {
+                Id = index + 1,
+                Number = index + 1,
+                FacultyId = 2,
+                SemesterId = 4,
+                GroupName = section.GroupName,
+                ProgramName = section.StudyProgramName,
+                DisciplineName = section.DisciplineName,
+                FacultyName = facultyName,
+                FacultyDeanName = "Иванов И.И.",
+                DepartmentName = section.DepartmentName ?? string.Empty,
+                TeacherName = index % 3 == 0 ? "Сидорова Е.В., Кузнецов Д.А." : "Кузнецов Д.А.",
+                Date = new DateTime(2026, 11, 16).AddDays(index / 3),
+                Time = new TimeSpan(9 + index % 3 * 2, 0, 0),
+                Room = index % 4 == 0 ? null : $"Пр{1200 + index}",
+                LmsUrl = index % 4 == 0 ? "https://online.mospolytech.ru/course/view.php?id=1001" : null,
+                IsInPerson = index % 4 != 0
+            })
+            .ToList();
+
+    private static byte[] SyntheticOrderPdf(IReadOnlyList<AnalyticalReportSectionDto> sections)
+    {
+        using var stream = new MemoryStream();
+        var pdf = new PdfDocument(new PdfWriter(stream));
+        var font = PdfFontFactory.CreateFont(System.IO.Path.Combine(AppContext.BaseDirectory, "Fonts", "times.ttf"),
+            PdfEncodings.IDENTITY_H, PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED);
+        var document = new iText.Layout.Document(pdf, PageSize.A4);
+        document.SetFont(font).SetFontSize(12);
+        document.Add(new iText.Layout.Element.Paragraph("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ\n" +
+                                                         "МОСКОВСКИЙ ПОЛИТЕХНИЧЕСКИЙ УНИВЕРСИТЕТ")
+            .SetTextAlignment(iText.Layout.Properties.TextAlignment.CENTER));
+        document.Add(new iText.Layout.Element.Paragraph("ПРИКАЗ")
+            .SetTextAlignment(iText.Layout.Properties.TextAlignment.CENTER).SetFontSize(16));
+        document.Add(new iText.Layout.Element.Paragraph("16.10.2026                                                                                  № 1218-ОД"));
+        document.Add(new iText.Layout.Element.Paragraph("О проведении проверки остаточных знаний обучающихся"));
+        document.Add(new iText.Layout.Element.Paragraph(
+            "В целях контроля качества образовательного процесса п р и к а з ы в а ю:\n" +
+            "1. Провести в период с 01.11.2026 по 01.12.2026 проверку остаточных знаний обучающихся учебных групп " +
+            "согласно Перечню учебных групп (приложение к приказу).\n" +
+            "2. Руководителям подразделений обеспечить формирование графика проверки и назначение ответственных " +
+            "преподавателей.\n" +
+            "3. Контроль за исполнением приказа оставляю за собой.")
+            .SetTextAlignment(iText.Layout.Properties.TextAlignment.JUSTIFIED));
+        document.Add(new iText.Layout.Element.AreaBreak());
+        document.Add(new iText.Layout.Element.Paragraph("Приложение к приказу от 16.10.2026 № 1218-ОД")
+            .SetTextAlignment(iText.Layout.Properties.TextAlignment.RIGHT).SetFontSize(10));
+        document.Add(new iText.Layout.Element.Paragraph("Перечень учебных групп для проверки остаточных знаний")
+            .SetTextAlignment(iText.Layout.Properties.TextAlignment.CENTER));
+        var table = new iText.Layout.Element.Table(new float[] { 1, 6, 2, 2 }).UseAllAvailableWidth().SetFontSize(9);
+        foreach (var header in new[] { "№", "Подразделение", "Группа", "Код направления" })
+            table.AddHeaderCell(header);
+        var groups = sections.GroupBy(section => section.GroupName).Select(group => group.First()).ToList();
+        for (var index = 0; index < groups.Count; index++)
+        {
+            table.AddCell((index + 1).ToString());
+            table.AddCell(groups[index].FacultyName);
+            table.AddCell(groups[index].GroupName);
+            table.AddCell(groups[index].StudyProgramCode);
+        }
+        document.Add(table);
+        document.Close();
+        return stream.ToArray();
+    }
+
+    private static byte[] OnePagePdf(string text, PageSize? pageSize = null, int rotation = 0)
     {
         using var stream = new MemoryStream();
         var pdf = new iText.Kernel.Pdf.PdfDocument(new iText.Kernel.Pdf.PdfWriter(stream));
-        var document = new iText.Layout.Document(pdf);
+        var document = new iText.Layout.Document(pdf, pageSize ?? PageSize.A4);
         document.Add(new iText.Layout.Element.Paragraph(text));
+        if (rotation != 0)
+            pdf.GetPage(1).SetRotation(rotation);
         document.Close();
         return stream.ToArray();
     }

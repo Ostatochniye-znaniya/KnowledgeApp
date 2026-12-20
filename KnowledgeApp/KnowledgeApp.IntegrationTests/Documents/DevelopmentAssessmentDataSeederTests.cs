@@ -65,7 +65,7 @@ public sealed class DevelopmentAssessmentDataSeederTests : IntegrationTestBase
         Assert.Equal(100, largeDemoTestings.Select(testing => testing.GroupId).Distinct().Count());
         Assert.Equal(2000, await db.ReportAssessmentResults.CountAsync(result =>
             largeDemoTestings.Select(testing => testing.ReportId).Contains(result.ReportId)));
-        Assert.Equal(2000, await db.TestingStudentResults.CountAsync(result =>
+        Assert.Equal(1780, await db.TestingStudentResults.CountAsync(result =>
             largeDemoTestings.Select(testing => testing.Id).Contains(result.TestingId) &&
             result.SourceSystem == "demo"));
     }

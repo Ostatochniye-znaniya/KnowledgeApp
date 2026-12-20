@@ -148,7 +148,7 @@ internal static class HistoricalAggregateReportPdfTemplate
         document.Add(new Paragraph("по результатам проверки остаточных знаний обучающихся")
             .SetFont(boldFont).SetFontSize(16).SetTextAlignment(TextAlignment.CENTER)
             .SetMarginBottom(14));
-        document.Add(new Paragraph(report.Period)
+        document.Add(new Paragraph(NormalizeDashes(report.Period))
             .SetFont(regularFont).SetFontSize(13).SetTextAlignment(TextAlignment.CENTER)
             .SetMarginBottom(10));
         document.Add(new Paragraph("Сводный отчёт по университету")
@@ -699,17 +699,18 @@ internal static class HistoricalAggregateReportPdfTemplate
 
     private static Table CreateTable(float[] widths) =>
         new Table(UnitValue.CreatePercentArray(widths))
-            .UseAllAvailableWidth()
+            .SetWidth(UnitValue.CreatePercentValue(96))
+            .SetHorizontalAlignment(HorizontalAlignment.CENTER)
             .SetMarginBottom(9)
             .SetKeepTogether(false);
 
     private static void AddStatistic(Table table, string label, int value, PdfFont regularFont, PdfFont boldFont)
     {
         table.AddCell(new Cell()
-            .Add(new Paragraph(label).SetFont(regularFont).SetFontSize(8).SetTextAlignment(TextAlignment.CENTER))
-            .Add(new Paragraph(value.ToString()).SetFont(boldFont).SetFontSize(15).SetTextAlignment(TextAlignment.CENTER))
+            .Add(new Paragraph(NormalizeDashes(label)).SetFont(regularFont).SetFontSize(7).SetTextAlignment(TextAlignment.CENTER))
+            .Add(new Paragraph(NormalizeDashes(value.ToString())).SetFont(boldFont).SetFontSize(14).SetTextAlignment(TextAlignment.CENTER))
             .SetBorder(new SolidBorder(ColorConstants.BLACK, 0.5f))
-            .SetPadding(7));
+            .SetPadding(6));
     }
 
     private static void AddSimpleHeader(Table table, IReadOnlyList<string> labels, PdfFont boldFont)
@@ -726,14 +727,14 @@ internal static class HistoricalAggregateReportPdfTemplate
         int colSpan = 1)
     {
         table.AddHeaderCell(new Cell(rowSpan, colSpan)
-            .Add(new Paragraph(label)
+            .Add(new Paragraph(NormalizeDashes(label))
                 .SetFont(boldFont)
-                .SetFontSize(8)
+                .SetFontSize(7)
                 .SetTextAlignment(TextAlignment.CENTER))
             .SetBackgroundColor(HeaderColor)
             .SetVerticalAlignment(VerticalAlignment.MIDDLE)
             .SetBorder(new SolidBorder(ColorConstants.BLACK, 0.7f))
-            .SetPadding(4));
+            .SetPadding(3));
     }
 
     private static void AddDataRow(
@@ -747,13 +748,13 @@ internal static class HistoricalAggregateReportPdfTemplate
         foreach (var value in values)
         {
             var cell = new Cell()
-                .Add(new Paragraph(value)
+                .Add(new Paragraph(NormalizeDashes(value))
                     .SetFont(font)
-                    .SetFontSize(fontSize))
+                    .SetFontSize(Math.Max(7, fontSize - 1)))
                 .SetBackgroundColor(alternate ? AlternateRowColor : ColorConstants.WHITE)
                 .SetVerticalAlignment(VerticalAlignment.MIDDLE)
                 .SetBorder(new SolidBorder(ColorConstants.BLACK, 0.5f))
-                .SetPadding(3);
+                .SetPadding(2);
             if (minimumHeight > 0)
                 cell.SetMinHeight(minimumHeight);
             table.AddCell(cell);
@@ -762,9 +763,9 @@ internal static class HistoricalAggregateReportPdfTemplate
 
     private static void AddHeading(Document document, string text, PdfFont font, float fontSize)
     {
-        document.Add(new Paragraph(text)
+        document.Add(new Paragraph(NormalizeDashes(text))
             .SetFont(font)
-            .SetFontSize(fontSize)
+            .SetFontSize(fontSize + 1)
             .SetFontColor(ColorConstants.BLACK)
             .SetKeepWithNext(true)
             .SetMarginBottom(8));
@@ -772,9 +773,9 @@ internal static class HistoricalAggregateReportPdfTemplate
 
     private static void AddSubheading(Document document, string text, PdfFont font)
     {
-        document.Add(new Paragraph(text)
+        document.Add(new Paragraph(NormalizeDashes(text))
             .SetFont(font)
-            .SetFontSize(10)
+            .SetFontSize(11)
             .SetKeepWithNext(true)
             .SetMarginTop(6)
             .SetMarginBottom(4));
@@ -786,12 +787,17 @@ internal static class HistoricalAggregateReportPdfTemplate
         PdfFont font,
         float fontSize = 10,
         Color? color = null) =>
-        document.Add(new Paragraph(text)
+        document.Add(new Paragraph(NormalizeDashes(text))
             .SetFont(font)
-            .SetFontSize(fontSize)
+            .SetFontSize(fontSize + 2)
+            .SetMultipliedLeading(1.5f)
+            .SetFirstLineIndent(35f)
             .SetFontColor(color ?? ColorConstants.BLACK)
             .SetTextAlignment(TextAlignment.JUSTIFIED)
             .SetMarginBottom(6));
+
+    private static string NormalizeDashes(string text) =>
+        text.Replace('–', '-').Replace('—', '-');
 
     private static void AddNarrativeParagraphs(
         Document document,

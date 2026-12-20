@@ -20,6 +20,7 @@ public sealed class AnalyticalReportService
     private readonly KnowledgeTestDbContext _context;
     private readonly IFileStorage _storage;
     private readonly IPdfGeneratorService _pdfGenerator;
+    private readonly IStudentDirectoryClient _studentDirectory;
     private readonly TestingService _testingService;
     private readonly ILogger<AnalyticalReportService> _logger;
 
@@ -27,12 +28,14 @@ public sealed class AnalyticalReportService
         KnowledgeTestDbContext context,
         IFileStorage storage,
         IPdfGeneratorService pdfGenerator,
+        IStudentDirectoryClient studentDirectory,
         TestingService testingService,
         ILogger<AnalyticalReportService> logger)
     {
         _context = context;
         _storage = storage;
         _pdfGenerator = pdfGenerator;
+        _studentDirectory = studentDirectory;
         _testingService = testingService;
         _logger = logger;
     }
@@ -135,19 +138,10 @@ public sealed class AnalyticalReportService
         const string facultyName = "Все факультеты";
 
         var sections = await BuildSections(semesterId, null, cancellationToken);
-        if (sections.Count == 0)
-        {
-            var sourceDocument = await _context.AnalyticalReportDocuments.AsNoTracking()
-                .SingleOrDefaultAsync(document =>
-                    document.SemesterId == semesterId &&
-                    document.FacultyId == null &&
-                    (document.AggregateDataJson != null ||
-                     document.FileName == HistoricalSourceFileName),
-                    cancellationToken);
-            if (sourceDocument is not null)
-                return ToDto(sourceDocument, facultyName, PeriodLabel(
-                    semester.SemesterYear, semester.SemesterPart, semester.YearPart));
-        }
+        var rosterCounts = await GetRosterCounts(sections, cancellationToken);
+        sections = sections.Select(section => WithRosterCount(
+            section,
+            rosterCounts.GetValueOrDefault(section.GroupName))).ToList();
 
         var createdAt = DateTime.UtcNow;
         var period = PeriodLabel(semester.SemesterYear, semester.SemesterPart, semester.YearPart);
@@ -158,9 +152,12 @@ public sealed class AnalyticalReportService
             .Select(item => new
             {
                 item.Number,
+                item.Name,
                 item.OrderDate,
                 item.TestingStartDate,
-                item.TestingEndDate
+                item.TestingEndDate,
+                item.EducationControlDepartmentHead,
+                item.EducationalMethodicalCenterHead
             })
             .FirstOrDefaultAsync(cancellationToken);
         var appendixDocuments = await BuildAppendixDocuments(
@@ -174,6 +171,9 @@ public sealed class AnalyticalReportService
             Sections = sections,
             OrderNumber = order?.Number,
             OrderDate = order?.OrderDate,
+            OrderName = order?.Name,
+            EducationControlDepartmentHead = order?.EducationControlDepartmentHead,
+            EducationalMethodicalCenterHead = order?.EducationalMethodicalCenterHead,
             TestingStartDate = order?.TestingStartDate,
             TestingEndDate = order?.TestingEndDate,
             AppendixDocuments = appendixDocuments
@@ -195,9 +195,8 @@ public sealed class AnalyticalReportService
                     (section.FacultyName, section.StudyProgramCode, section.GroupName))
                 .Distinct().Count(),
             StudentCount = sections
-                .SelectMany(section => section.Students.Select(student =>
-                    (section.FacultyName, section.StudyProgramCode, section.GroupName, student.StudentNumber)))
-                .Distinct().Count()
+                .GroupBy(section => (section.FacultyName, section.StudyProgramCode, section.GroupName))
+                .Sum(group => group.First().RosterStudentCount ?? 0)
         };
 
         try
@@ -229,11 +228,12 @@ public sealed class AnalyticalReportService
         foreach (var order in orders)
         {
             var number = string.IsNullOrWhiteSpace(order.Number) ? order.Id.ToString() : order.Number;
-            var title = $"Приказ {number} «{order.Name}» от {order.OrderDate:dd.MM.yyyy}";
+            var title = $"Приказ №{number} от {order.OrderDate:dd.MM.yyyy} «{order.Name}»";
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
-                Content = await ReadStoredPdf(title, order.FileKey, cancellationToken)
+                Content = await ReadStoredPdf(title, order.FileKey, cancellationToken),
+                IsOrder = true
             });
         }
 
@@ -255,7 +255,7 @@ public sealed class AnalyticalReportService
                 effectiveSemesterId);
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
-                Title = $"График ПОЗ — {facultySchedules.Key.FacultyName} ({semesterPeriod})",
+                Title = $"График проверки остаточных знаний обучающихся. {facultySchedules.Key.FacultyName}",
                 Content = content
             });
         }
@@ -271,7 +271,7 @@ public sealed class AnalyticalReportService
 
         foreach (var schedule in schedules)
         {
-            var title = $"График ПОЗ — {schedule.FacultyName}: {schedule.FileName}";
+            var title = $"График проверки остаточных знаний обучающихся. {schedule.FacultyName} ({schedule.FileName})";
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
@@ -281,6 +281,54 @@ public sealed class AnalyticalReportService
 
         return documents;
     }
+
+    private async Task<Dictionary<string, int>> GetRosterCounts(
+        IReadOnlyList<AnalyticalReportSectionDto> sections,
+        CancellationToken cancellationToken)
+    {
+        var groupNames = sections.Select(section => section.GroupName)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        using var concurrencyLimit = new SemaphoreSlim(4);
+        var rosterCounts = await Task.WhenAll(groupNames.Select(async groupName =>
+        {
+            await concurrencyLimit.WaitAsync(cancellationToken);
+            try
+            {
+                var studentNames = await _studentDirectory.GetStudentNamesAsync(groupName, cancellationToken);
+                return new KeyValuePair<string, int>(
+                    groupName,
+                    studentNames.Count(name => !string.IsNullOrWhiteSpace(name)));
+            }
+            finally
+            {
+                concurrencyLimit.Release();
+            }
+        }));
+
+        return rosterCounts.ToDictionary(
+            item => item.Key,
+            item => item.Value,
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static AnalyticalReportSectionDto WithRosterCount(
+        AnalyticalReportSectionDto section,
+        int rosterStudentCount) =>
+        new()
+        {
+            FacultyName = section.FacultyName,
+            StudyProgramCode = section.StudyProgramCode,
+            StudyProgramName = section.StudyProgramName,
+            DepartmentName = section.DepartmentName,
+            TeacherName = section.TeacherName,
+            GroupName = section.GroupName,
+            DisciplineName = section.DisciplineName,
+            AssessmentType = section.AssessmentType,
+            RosterStudentCount = rosterStudentCount,
+            Students = section.Students
+        };
 
     private async Task<byte[]> ReadStoredPdf(
         string title,
@@ -415,6 +463,19 @@ public sealed class AnalyticalReportService
         };
     }
 
+    public async Task DeleteReport(int id, CancellationToken cancellationToken)
+    {
+        var reports = _context.AnalyticalReportDocuments.Where(item => item.Id == id && item.FacultyId == null);
+        var document = await reports.AsNoTracking().SingleOrDefaultAsync(cancellationToken)
+            ?? throw new DocumentNotFoundException("Сводный отчёт не найден.");
+        if (IsImportedSource(document))
+            throw new DocumentConflictException("Импортированный исторический отчёт нельзя удалить.");
+
+        // Keep the record if storage fails; deleting an already missing object is safe on retry.
+        await _storage.DeleteAsync(document.FileKey, cancellationToken);
+        await reports.ExecuteDeleteAsync(cancellationToken);
+    }
+
     private async Task<List<AnalyticalReportSectionDto>> BuildSections(
         int semesterId,
         int? facultyId,
@@ -439,6 +500,7 @@ public sealed class AnalyticalReportService
                     && ((testing.ReportId != null &&
                          _context.ReportAssessmentResults.Any(result => result.ReportId == testing.ReportId)) ||
                         _context.TestingStudentResults.Any(result => result.TestingId == testing.Id))
+                let disciplineDepartment = discipline.Department
                 select new
                 {
                     TestingId = testing.Id,
@@ -448,7 +510,9 @@ public sealed class AnalyticalReportService
                     FacultyName = faculty == null ? null : faculty.FacultyName,
                     ProgramCode = program.CypherOfTheDirection,
                     ProgramName = program.Name,
-                    DepartmentName = department == null ? null : department.Name,
+                    DepartmentName = disciplineDepartment != null
+                        ? disciplineDepartment.Name
+                        : department == null ? null : department.Name,
                     GroupName = studyGroup.GroupNumber,
                     DisciplineName = discipline.Name
                 })
@@ -624,8 +688,11 @@ public sealed class AnalyticalReportService
             document.FileName,
             document.GroupCount,
             document.StudentCount,
-            document.AggregateDataJson is not null ||
-            string.Equals(document.FileName, HistoricalSourceFileName, StringComparison.Ordinal));
+            IsImportedSource(document));
+
+    private static bool IsImportedSource(AnalyticalReportDocument document) =>
+        document.AggregateDataJson is not null ||
+        string.Equals(document.FileName, HistoricalSourceFileName, StringComparison.Ordinal);
 
     private async Task DeleteQuietly(string key)
     {
