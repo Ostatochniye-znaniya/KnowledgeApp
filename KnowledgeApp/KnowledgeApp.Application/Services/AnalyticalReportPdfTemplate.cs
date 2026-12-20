@@ -51,10 +51,11 @@ internal static class AnalyticalReportPdfTemplate
         var model = ReportModel.Create(report);
         var (bodyPdf, bodyPages) = Render(loadFonts, (document, fonts, pages) =>
             AddBody(document, model, fonts, pages));
-        var (tablesPdf, tablePages) = Render(loadFonts, (document, fonts, pages) =>
-            AddAppendixTables(document, model, fonts, pages));
+        var (tablesPdf, tablePages) = model.AbbreviationsAppendixNumber.HasValue || model.Faculties.Count > 0
+            ? Render(loadFonts, (document, fonts, pages) => AddAppendixTables(document, model, fonts, pages))
+            : (Array.Empty<byte>(), new Dictionary<string, int>());
         var bodyPageCount = CountPdfPages(bodyPdf);
-        var tablesPageCount = CountPdfPages(tablesPdf);
+        var tablesPageCount = tablesPdf.Length > 0 ? CountPdfPages(tablesPdf) : 0;
         var orderPageCount = model.Orders.Sum(document => CountPdfPages(document.Content));
         var otherPageCounts = model.OtherDocuments.Select(document => CountPdfPages(document.Content)).ToList();
 
@@ -207,12 +208,8 @@ internal static class AnalyticalReportPdfTemplate
         AddContentsRow(table, string.Empty, "Выводы", Page(ConclusionKey), fonts);
         if (model.OrderAppendixNumber is { } orderAppendix)
             AddContentsAppendixRow(table, orderAppendix, model.Orders[0].Title, Page(OrderKey), fonts);
-        AddContentsAppendixRow(
-            table,
-            model.AbbreviationsAppendixNumber,
-            "Список используемых сокращений",
-            Page(AbbreviationsKey),
-            fonts);
+        if (model.AbbreviationsAppendixNumber is { } abbreviationsAppendix)
+            AddContentsAppendixRow(table, abbreviationsAppendix, "Список используемых сокращений", Page(AbbreviationsKey), fonts);
         foreach (var faculty in model.Faculties)
         {
             AddContentsAppendixRow(
@@ -287,15 +284,14 @@ internal static class AnalyticalReportPdfTemplate
     {
         var report = model.Report;
         document.Add(TrackedHeading("Введение", IntroductionKey, fonts.Bold, pages));
-        var orderReference = model.OrderAppendixNumber is { } orderAppendix
-            ? $" (Приложение {orderAppendix})"
-            : string.Empty;
+        var reportPeriod = model.OrderAppendixNumber is { } orderAppendix
+            ? $"Проверка остаточных знаний (далее – ПОЗ, проверка ОЗ) обучающихся университета за " +
+              $"{model.PeriodForIntroduction} проводилась во исполнение {FormatOrderReference(report)} (Приложение {orderAppendix})."
+            : $"Отчёт о проверке остаточных знаний (далее – ПОЗ, проверка ОЗ) составлен за {model.PeriodForIntroduction}.";
         AddParagraph(document,
             "Проверка остаточных знаний в Московском политехническом университете является инструментом " +
             "мониторинга оценки уровня знаний обучающихся по ранее изученным дисциплинам (модулям), который " +
-            "проводится два раза в год не ранее чем через 3 месяца после завершения изучения курса. " +
-            "Проверка остаточных знаний (далее – ПОЗ, проверка ОЗ) обучающихся университета за " +
-            $"{model.PeriodForIntroduction} проводилась во исполнение {FormatOrderReference(report)}{orderReference}.",
+            $"проводится два раза в год не ранее чем через 3 месяца после завершения изучения курса. {reportPeriod}",
             fonts.Regular);
         AddParagraph(document,
             "Основная цель проверки остаточных знаний — оценка уровня остаточных знаний обучающихся по ранее " +
@@ -311,12 +307,20 @@ internal static class AnalyticalReportPdfTemplate
             "2. Сравнительный анализ результатов промежуточной аттестации и проверки остаточных знаний " +
             "обучающихся.",
             fonts.Regular);
-        AddParagraph(document,
-            $"Период проведения проверки: с {FormatDate(report.TestingStartDate)} по {FormatDate(report.TestingEndDate)}.",
-            fonts.Regular);
-        AddParagraph(document,
-            "В текущем семестре проверялись остаточные знания обучающихся следующих факультетов/институтов:",
-            fonts.Regular);
+        if (report.TestingStartDate is { } start && report.TestingEndDate is { } end)
+            AddParagraph(document, $"Период проведения проверки: с {FormatDate(start)} по {FormatDate(end)}.", fonts.Regular);
+        else if (report.TestingStartDate is { } startOnly)
+            AddParagraph(document, $"Дата начала проверки: {FormatDate(startOnly)}.", fonts.Regular);
+        else if (report.TestingEndDate is { } endOnly)
+            AddParagraph(document, $"Дата окончания проверки: {FormatDate(endOnly)}.", fonts.Regular);
+
+        if (model.Faculties.Count == 0)
+        {
+            AddParagraph(document, "За выбранный семестр нет данных о результатах проверки.", fonts.Regular);
+            return;
+        }
+
+        AddParagraph(document, "В отчёт вошли данные по следующим факультетам и институтам:", fonts.Regular);
         foreach (var faculty in model.Faculties)
         {
             var groupCount = CountGroups(faculty.Sections);
@@ -410,9 +414,8 @@ internal static class AnalyticalReportPdfTemplate
             fonts.Regular);
         document.Add(formsTable);
         AddParagraph(document,
-            $"В ПОЗ участвовали обучающиеся из {groupCountTotal} " +
-            $"{Plural(groupCountTotal, "учебной группы", "учебных групп", "учебных групп")} " +
-            "(бакалавриат/специалитет/магистратура) на всех курсах очной формы обучения по " +
+            $"В отчёт вошли данные по {groupCountTotal} " +
+            $"{Plural(groupCountTotal, "учебной группе", "учебным группам", "учебным группам")} и " +
             $"{disciplineCountTotal} {Plural(disciplineCountTotal, "дисциплине", "дисциплинам", "дисциплинам")}. " +
             $"Из них: {DisciplineCount(examCountTotal)} с формой контроля «экзамен» и " +
             $"{DisciplineCount(creditCountTotal)} с формой контроля «зачет».",
@@ -459,9 +462,9 @@ internal static class AnalyticalReportPdfTemplate
             $"бакалавриата, {allPrograms.Specialist} ОП специалитета, {allPrograms.Master} ОП магистратуры.",
             fonts.Regular,
             marginTop: 12);
-        AddParagraph(document,
-            $"Список используемых сокращений приведен в Приложении {model.AbbreviationsAppendixNumber}.",
-            fonts.Regular);
+        if (model.AbbreviationsAppendixNumber is { } abbreviationsAppendix)
+            AddParagraph(document, $"Список используемых сокращений приведен в Приложении {abbreviationsAppendix}.",
+                fonts.Regular);
     }
 
     private static void AddFacultySection(
@@ -491,8 +494,7 @@ internal static class AnalyticalReportPdfTemplate
             fonts.Regular);
         AddParagraph(document, FormatAttendanceSentence("Проверку ОЗ прошли", faculty.Attendance), fonts.Regular);
         AddParagraph(document,
-            $"{faculty.Code} провел проверку ОЗ обучающихся в срок и в полном объеме – " +
-            $"Приложение {faculty.AppendixNumber}.",
+            $"Подробные результаты по группам приведены в Приложении {faculty.AppendixNumber}.",
             fonts.Regular);
 
         var categories = faculty.Sections
@@ -509,11 +511,21 @@ internal static class AnalyticalReportPdfTemplate
 
         foreach (var category in categories)
         {
+            var isCredit = category.Key == CreditCategory;
+            var rows = category.Select(section =>
+            {
+                var attendance = SectionAttendance(section);
+                return new ResultRow(section, attendance, TestingScore(section, attendance, isCredit));
+            }).ToList();
             AddCaption(document,
                 $"Таблица {tableNumber} – Результаты проверки ОЗ обучающихся {faculty.Code} по дисциплинам " +
                 $"с формой контроля «{CategoryLabel(category.Key)}»",
                 fonts.Regular);
-            document.Add(CreateResultTable(tableNumber, faculty.Code, category.Key, category.ToList(), fonts));
+            document.Add(CreateResultTable(tableNumber, faculty.Code, category.Key, rows, fonts));
+            AddParagraph(document,
+                $"В таблице {tableNumber} приведены результаты ПОЗ по дисциплинам с формой контроля " +
+                $"«{CategoryLabel(category.Key)}». {DescribeScoreRange(rows, isCredit)} {DescribeTableAttendance(rows)}",
+                fonts.Regular);
             tableNumber++;
         }
     }
@@ -522,7 +534,7 @@ internal static class AnalyticalReportPdfTemplate
         int tableNumber,
         string facultyCode,
         string category,
-        IReadOnlyList<AnalyticalReportSectionDto> sections,
+        IReadOnlyList<ResultRow> rows,
         Fonts fonts)
     {
         var isCredit = category == CreditCategory;
@@ -562,30 +574,28 @@ internal static class AnalyticalReportPdfTemplate
 
         var programNumber = 0;
         var total = new Attendance();
-        foreach (var program in sections
-                     .GroupBy(section => section.StudyProgramName.Trim(), StringComparer.CurrentCultureIgnoreCase)
-                     .OrderBy(group => group.Key, StringComparer.CurrentCulture))
+        foreach (var program in ResultRowsByProgram(rows))
         {
             programNumber++;
             table.AddCell(ResultCell($"{programNumber}. ОП «{program.Key}»", fonts.Bold, TextAlignment.CENTER,
                 colSpan: 9, background: ResultTitleColor));
             var rowNumber = 0;
-            foreach (var section in program
-                         .OrderBy(item => item.GroupName, StringComparer.CurrentCulture)
-                         .ThenBy(item => item.DisciplineName, StringComparer.CurrentCulture))
+            foreach (var row in program
+                         .OrderBy(item => item.Section.GroupName, StringComparer.CurrentCulture)
+                         .ThenBy(item => item.Section.DisciplineName, StringComparer.CurrentCulture))
             {
                 rowNumber++;
-                var attendance = SectionAttendance(section);
+                var section = row.Section;
+                var attendance = row.Attendance;
                 total += attendance;
-                var (interim, testing) = isCredit
-                    ? (FormatPercent(attendance.Roster - attendance.NotAdmitted, attendance.Roster, decimals: 0),
-                        FormatPercent(CountPositiveTesting(section), attendance.Roster, decimals: 0))
-                    : (FormatAverage(AverageInterimGrade(section)), FormatAverage(AverageTestingGrade(section)));
+                var interim = isCredit
+                    ? FormatPercent(attendance.Roster - attendance.NotAdmitted, attendance.Roster, decimals: 0)
+                    : FormatAverage(AverageInterimGrade(section));
                 table.AddCell(ResultCell($"{programNumber}.{rowNumber}.", fonts.Regular, TextAlignment.LEFT));
                 table.AddCell(ResultCell(section.GroupName, fonts.Regular, TextAlignment.LEFT));
                 table.AddCell(ResultCell(section.DisciplineName, fonts.Regular, TextAlignment.LEFT));
                 table.AddCell(ResultCell(interim, fonts.Regular, TextAlignment.CENTER));
-                table.AddCell(ResultCell(testing, fonts.Regular, TextAlignment.CENTER));
+                table.AddCell(ResultCell(FormatTestingScore(row.Score, isCredit), fonts.Regular, TextAlignment.CENTER));
                 table.AddCell(ResultCell(attendance.Roster.ToString(CultureInfo.InvariantCulture), fonts.Regular,
                     TextAlignment.CENTER));
                 table.AddCell(ResultCell(attendance.Passed.ToString(CultureInfo.InvariantCulture), fonts.Regular,
@@ -601,6 +611,88 @@ internal static class AnalyticalReportPdfTemplate
         foreach (var value in new[] { total.Roster, total.Passed, total.NotAdmitted, total.Absent })
             table.AddCell(ResultCell(value.ToString(CultureInfo.InvariantCulture), fonts.Regular, TextAlignment.CENTER));
         return table;
+    }
+
+    private static IOrderedEnumerable<IGrouping<string, ResultRow>> ResultRowsByProgram(IEnumerable<ResultRow> rows) =>
+        rows.GroupBy(row => row.Section.StudyProgramName.Trim(), StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.CurrentCulture);
+
+    private static string DescribeScoreRange(IReadOnlyList<ResultRow> rows, bool isCredit)
+    {
+        var scored = rows.Where(row => row.Score.HasValue).ToList();
+        if (scored.Count == 0)
+            return "Для расчёта показателей ПОЗ нет данных.";
+
+        var minimum = scored.Min(row => row.Score);
+        var maximum = scored.Max(row => row.Score);
+        var metric = isCredit ? "Доля положительных результатов" : "Средний балл";
+        var minText = FormatTestingScore(minimum, isCredit);
+        if (scored.Count == 1)
+            return $"{metric} по дисциплине «{scored[0].Section.DisciplineName}»: {minText}.";
+
+        if (minimum == maximum)
+            return $"{metric} во всех строках с результатами: {minText}.";
+
+        var best = scored.Where(row => row.Score == maximum).ToList();
+        var weakest = scored.Where(row => row.Score == minimum).ToList();
+        var maxText = FormatTestingScore(maximum, isCredit);
+        return $"{metric} по строкам таблицы: от {minText} до {maxText}. " +
+               $"Дисциплины с наибольшим результатом ({maxText}): {DescribeExtremes(best, weakest)}. " +
+               $"Дисциплины с наименьшим результатом ({minText}): {DescribeExtremes(weakest, best)}.";
+    }
+
+    private static string DescribeExtremes(IEnumerable<ResultRow> rows, IEnumerable<ResultRow> opposite)
+    {
+        var comparer = StringComparer.CurrentCultureIgnoreCase;
+        var sharedNames = opposite.Select(row => row.Section.DisciplineName.Trim()).ToHashSet(comparer);
+        return FormatShortList(rows.GroupBy(row => row.Section.DisciplineName.Trim(), comparer)
+            .OrderBy(group => group.Key, comparer)
+            .Select(group =>
+            {
+                if (!sharedNames.Contains(group.Key))
+                    return $"«{group.Key}»";
+
+                var groups = group.Select(row => row.Section.GroupName).Distinct(comparer).OrderBy(name => name, comparer);
+                return $"«{group.Key}» (гр. {FormatShortList(groups)})";
+            }));
+    }
+
+    private static string DescribeTableAttendance(IReadOnlyList<ResultRow> rows)
+    {
+        var roster = rows.Sum(row => row.Attendance.Roster);
+        if (roster == 0)
+            return "Данных для расчёта посещаемости нет.";
+
+        var absences = rows.Sum(row => row.Attendance.Absent);
+        if (absences == 0)
+            return "По данным таблицы неявок нет.";
+
+        var programs = ResultRowsByProgram(rows)
+            .Select(group => (Name: group.Key, Absences: group.Sum(row => row.Attendance.Absent)))
+            .ToList();
+        var maximum = programs.Max(program => program.Absences);
+        var affectedPrograms = programs
+            .Where(program => program.Absences == maximum && !string.IsNullOrWhiteSpace(program.Name))
+            .Select(program => $"«{program.Name}»")
+            .ToList();
+        var focus = affectedPrograms.Count > 0
+            ? $", особенно на ОП {FormatShortList(affectedPrograms)}, где неявок больше всего"
+            : string.Empty;
+        return $"Доля неявок по строкам таблицы - {FormatPercent(absences, roster)} " +
+               $"({absences} {Plural(absences, "случай", "случая", "случаев")}). " +
+               $"Следует уделить внимание посещаемости{focus}.";
+    }
+
+    private static string FormatShortList(IEnumerable<string> names)
+    {
+        const int maxNames = 4;
+        var items = names.ToList();
+        return items.Count switch
+        {
+            0 or 1 => string.Join(", ", items),
+            <= maxNames => $"{string.Join(", ", items.Take(items.Count - 1))} и {items[^1]}",
+            _ => $"{string.Join(", ", items.Take(maxNames))} и ещё {items.Count - maxNames}"
+        };
     }
 
     private static Cell ResultCell(
@@ -632,70 +724,74 @@ internal static class AnalyticalReportPdfTemplate
     private static void AddConclusions(Document document, ReportModel model, Fonts fonts, Dictionary<string, int> pages)
     {
         document.Add(TrackedHeading("Выводы и рекомендации", ConclusionKey, fonts.Bold, pages));
+        var programCount = CountPrograms(model.Sections).Total;
+        var groupCount = CountGroups(model.Sections);
         AddParagraph(document,
-            "В рамках проверки были охвачены все образовательные программы, реализуемые Университетом в " +
-            $"{model.PeriodPrepositional} на всех курсах очной формы обучения.",
+            $"Охват проверки в {model.PeriodPrepositional}: {programCount} " +
+            $"{Plural(programCount, "образовательная программа", "образовательные программы", "образовательных программ")} " +
+            $"и {groupCount} {Plural(groupCount, "учебная группа", "учебные группы", "учебных групп")}.",
             fonts.Regular);
 
-        var comparable = model.Sections.Where(HasComparableResults).ToList();
-        var deviations = comparable.Count(HasCriticalDeviation);
-        string analysis;
+        AddParagraph(document,
+            model.Attendance.Roster > 0
+                ? FormatAttendanceSentence("Проверку остаточных знаний прошли", model.Attendance)
+                : "Нет данных для расчёта доли участия в проверке.",
+            fonts.Regular);
+
+        var (analysis, deviations) = SummarizeResultComparison(model.Sections);
+        if (deviations > 0)
+        {
+            analysis += $" Критическим считается различие средних баллов более чем на {ExamDeviationThreshold.ToString(Russian)} " +
+                        $"балла или долей положительных результатов по зачётам более чем на {CreditDeviationThreshold.ToString(Russian)} п. п. " +
+                        "Рекомендуется рассмотреть эти результаты на заседаниях соответствующих кафедр.";
+        }
+
+        AddParagraph(document, analysis, fonts.Regular);
+    }
+
+    private static (string Text, int Deviations) SummarizeResultComparison(
+        IReadOnlyCollection<AnalyticalReportSectionDto> sections)
+    {
+        var comparable = sections.Where(HasComparableResults).ToList();
         if (comparable.Count == 0)
-        {
-            analysis = "Данных для сравнения результатов промежуточной аттестации и результатов проверки " +
-                       "остаточных знаний недостаточно.";
-        }
-        else if (deviations == 0)
-        {
-            analysis = "Анализ результатов проверки остаточных знаний обучающихся показал соответствие между " +
-                       "результатами промежуточной аттестации и результатами проверки. Критических отклонений " +
-                       "в ходе проведенного анализа не выявлено.";
-        }
-        else
-        {
-            analysis = "Анализ результатов проверки остаточных знаний обучающихся выявил отклонения между " +
-                       "результатами промежуточной аттестации и результатами проверки по " +
-                       $"{deviations} {Plural(deviations, "дисциплине", "дисциплинам", "дисциплинам")} " +
-                       "(средний балл отличается более чем на 0,5 балла или доля положительных результатов – " +
-                       "более чем на 20%). Рекомендуется рассмотреть результаты по этим дисциплинам на " +
-                       "заседаниях кафедр, за которыми они закреплены.";
-        }
+            return ("Данных для сравнения результатов промежуточной аттестации и ПОЗ недостаточно.", 0);
 
-        AddParagraph(document,
-            $"{FormatAttendanceSentence("Проверку остаточных знаний прошли", model.Attendance)} {analysis}",
-            fonts.Regular);
+        var deviations = comparable.Count(HasCriticalDeviation);
+        var summary = "Результаты промежуточной аттестации и ПОЗ сопоставлены по " +
+                      $"{comparable.Count} {Plural(comparable.Count, "позиции", "позициям", "позициям")} " +
+                      $"из {sections.Count} (группа и дисциплина).";
+        var deviationSummary = deviations == 0
+            ? "Критических отклонений не выявлено."
+            : $"Критические отклонения выявлены по {deviations} {Plural(deviations, "позиции", "позициям", "позициям")}.";
+        return ($"{summary} {deviationSummary}", deviations);
     }
 
     private static void AddAppendixTables(Document document, ReportModel model, Fonts fonts, Dictionary<string, int> pages)
     {
-        document.Add(TrackedAppendixLabel(model.AbbreviationsAppendixNumber, AbbreviationsKey, fonts.Bold, pages));
-        document.Add(CenteredLine("Список используемых сокращений", fonts.Bold, CaptionFontSize).SetMarginBottom(4));
-        var abbreviations = new Table(UnitValue.CreatePercentArray([8f, 70f, 22f]))
-            .SetWidth(UnitValue.CreatePercentValue(100));
-        foreach (var label in new[] { "№", "Наименование", "Сокращение" })
-            abbreviations.AddHeaderCell(AppendixCell(label, fonts.Bold, CaptionFontSize, TextAlignment.CENTER));
-        for (var index = 0; index < model.Abbreviations.Count; index++)
+        if (model.AbbreviationsAppendixNumber is { } abbreviationsAppendix)
         {
-            var item = model.Abbreviations[index];
-            abbreviations.AddCell(AppendixCell((index + 1).ToString(CultureInfo.InvariantCulture), fonts.Regular,
-                CaptionFontSize, TextAlignment.LEFT));
-            abbreviations.AddCell(AppendixCell(item.Name, fonts.Regular, CaptionFontSize, TextAlignment.JUSTIFIED));
-            abbreviations.AddCell(AppendixCell(item.Code, fonts.Bold, CaptionFontSize, TextAlignment.LEFT));
-        }
+            document.Add(TrackedAppendixLabel(abbreviationsAppendix, AbbreviationsKey, fonts.Bold, pages));
+            document.Add(CenteredLine("Список используемых сокращений", fonts.Bold, CaptionFontSize).SetMarginBottom(4));
+            var abbreviations = new Table(UnitValue.CreatePercentArray([8f, 70f, 22f]))
+                .SetWidth(UnitValue.CreatePercentValue(100));
+            foreach (var label in new[] { "№", "Наименование", "Сокращение" })
+                abbreviations.AddHeaderCell(AppendixCell(label, fonts.Bold, CaptionFontSize, TextAlignment.CENTER));
+            for (var index = 0; index < model.Abbreviations.Count; index++)
+            {
+                var item = model.Abbreviations[index];
+                abbreviations.AddCell(AppendixCell((index + 1).ToString(CultureInfo.InvariantCulture), fonts.Regular,
+                    CaptionFontSize, TextAlignment.LEFT));
+                abbreviations.AddCell(AppendixCell(item.Name, fonts.Regular, CaptionFontSize, TextAlignment.JUSTIFIED));
+                abbreviations.AddCell(AppendixCell(item.Code, fonts.Bold, CaptionFontSize, TextAlignment.LEFT));
+            }
 
-        if (model.Abbreviations.Count == 0)
-        {
-            abbreviations.AddCell(AppendixCell("1", fonts.Regular, CaptionFontSize, TextAlignment.LEFT));
-            abbreviations.AddCell(AppendixCell("Подразделения с результатами проверки отсутствуют", fonts.Regular,
-                CaptionFontSize, TextAlignment.LEFT));
-            abbreviations.AddCell(AppendixCell("-", fonts.Bold, CaptionFontSize, TextAlignment.LEFT));
+            document.Add(abbreviations);
         }
-
-        document.Add(abbreviations);
 
         foreach (var faculty in model.Faculties)
         {
-            document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
+            if (faculty.Index > 1 || model.AbbreviationsAppendixNumber.HasValue)
+                document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
             document.Add(TrackedAppendixLabel(faculty.AppendixNumber, FacultyAppendixKey(faculty.Index), fonts.Bold,
                 pages));
             document.Add(CenteredLine(faculty.Name.ToUpper(Russian), fonts.Bold, CaptionFontSize).SetMarginBottom(6));
@@ -840,7 +936,8 @@ internal static class AnalyticalReportPdfTemplate
                 FitAppendixPages(destination, firstPage, orderAppendix, bold);
             }
 
-            MergePdf(merger, tablesPdf);
+            if (tablesPdf.Length > 0)
+                MergePdf(merger, tablesPdf);
             for (var index = 0; index < model.OtherDocuments.Count; index++)
             {
                 var firstPage = destination.GetNumberOfPages() + 1;
@@ -1125,17 +1222,22 @@ internal static class AnalyticalReportPdfTemplate
         $"Не явилось на тестирование {attendance.Absent} обучающихся " +
         $"({FormatPercent(attendance.Absent, attendance.Roster)}).";
 
-    private static string FormatDate(DateOnly? date) =>
-        date?.ToString("dd.MM.yyyy", Russian) ?? "__.__.____";
+    private static string FormatDate(DateOnly date) => date.ToString("dd.MM.yyyy", Russian);
 
     private static string FormatPercent(int part, int total, int decimals = 1)
     {
         if (total <= 0)
             return "-";
 
-        var value = Math.Round(part * 100m / total, decimals, MidpointRounding.AwayFromZero);
+        var value = RoundedPercentage(part, total, decimals);
         return value.ToString(decimals == 0 ? "0" : "0.#", Russian) + "%";
     }
+
+    private static decimal RoundedPercentage(int part, int total, int decimals) =>
+        Math.Round(part * 100m / total, decimals, MidpointRounding.AwayFromZero);
+
+    private static string FormatTestingScore(decimal? score, bool isCredit) =>
+        isCredit && score is { } percentage ? percentage.ToString("0", Russian) + "%" : FormatAverage(score);
 
     private static string FormatAverage(decimal? value) =>
         value?.ToString("0.0", Russian) ?? "-";
@@ -1265,8 +1367,18 @@ internal static class AnalyticalReportPdfTemplate
         return numbers.Count == 0 ? null : numbers.Average();
     }
 
-    private static int CountPositiveTesting(AnalyticalReportSectionDto section) =>
-        section.Students.Count(student => TookTesting(student) && IsPositiveResult(student.TestingResult) == true);
+    private static decimal? TestingScore(AnalyticalReportSectionDto section, Attendance attendance, bool isCredit)
+    {
+        if (!isCredit)
+            return AverageTestingGrade(section) is { } average
+                ? Math.Round(average, 1, MidpointRounding.AwayFromZero)
+                : null;
+
+        var outcomes = section.Students.Where(TookTesting).Select(student => IsPositiveResult(student.TestingResult)).ToList();
+        return attendance.Roster > 0 && outcomes.Any(outcome => outcome.HasValue)
+            ? RoundedPercentage(outcomes.Count(outcome => outcome == true), attendance.Roster, decimals: 0)
+            : null;
+    }
 
     private static bool HasComparableResults(AnalyticalReportSectionDto section) =>
         AssessmentCategory(section.AssessmentType) == CreditCategory
@@ -1495,6 +1607,8 @@ internal static class AnalyticalReportPdfTemplate
         Attendance Attendance,
         int AppendixNumber);
 
+    private sealed record ResultRow(AnalyticalReportSectionDto Section, Attendance Attendance, decimal? Score);
+
     private readonly record struct Attendance(int Roster, int Passed, int NotAdmitted, int Absent)
     {
         public static Attendance operator +(Attendance left, Attendance right) =>
@@ -1514,7 +1628,7 @@ internal static class AnalyticalReportPdfTemplate
         public required IReadOnlyList<AnalyticalReportAppendixDocumentDto> OtherDocuments { get; init; }
         public required Attendance Attendance { get; init; }
         public int? OrderAppendixNumber { get; init; }
-        public int AbbreviationsAppendixNumber { get; init; }
+        public int? AbbreviationsAppendixNumber { get; init; }
         public int FirstOtherAppendixNumber { get; init; }
 
         public string PeriodForIntroduction =>
@@ -1554,7 +1668,7 @@ internal static class AnalyticalReportPdfTemplate
             var others = report.AppendixDocuments.Where(document => !document.IsOrder).ToList();
             var nextAppendix = 1;
             int? orderAppendix = orders.Count > 0 ? nextAppendix++ : null;
-            var abbreviationsAppendix = nextAppendix++;
+            int? abbreviationsAppendix = abbreviations.Count > 0 ? nextAppendix++ : null;
             var facultyGroups = sections
                 .GroupBy(section => section.FacultyName)
                 .OrderBy(group => group.Key, StringComparer.CurrentCulture)

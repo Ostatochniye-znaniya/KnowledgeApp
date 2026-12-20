@@ -63,6 +63,10 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
         var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
         Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(pdf, 0, 5));
+        var pdfText = ReadPdfText(pdf);
+        Assert.Contains("За выбранный семестр нет данных о результатах проверки.", pdfText);
+        Assert.DoesNotContain("во исполнение Приказа", pdfText);
+        Assert.DoesNotContain("Приложение", pdfText);
     }
 
     [Fact]
@@ -143,12 +147,7 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         using var downloadResponse = await client.GetAsync($"LprReports/DownloadAnalyticalReport/{reportId}");
         Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
         var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
-        using var pdfDocument = new iText.Kernel.Pdf.PdfDocument(
-            new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        var pdfText = string.Join(Environment.NewLine,
-            Enumerable.Range(1, pdfDocument.GetNumberOfPages())
-                .Select(page => iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
-                    pdfDocument.GetPage(page))));
+        var pdfText = ReadPdfText(pdf);
         Assert.DoesNotContain("IMPORTED_PDF_SOURCE_MARKER", pdfText);
 
         using var deleteSource = await client.DeleteAsync($"LprReports/DeleteAnalyticalReport/{sourceDocumentId}");
@@ -273,6 +272,42 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
                 SourceSystem = "integration-test",
                 RetrievedAt = DateTime.UtcNow
             });
+
+            var oldSemesterId = await db.Semesters.Where(item => item.Id != semesterId)
+                .OrderBy(item => item.Id)
+                .Select(item => item.Id)
+                .FirstAsync();
+            db.ScheduleDocuments.AddRange(
+                new ScheduleDocument
+                {
+                    FacultyId = otherFaculty.Id,
+                    SemesterId = semesterId,
+                    FileKey = $"schedules/{Guid.NewGuid():N}.pdf",
+                    FileName = "missing-schedule.pdf",
+                    FileSize = schedulePdf.Length,
+                    UploadedAt = DateTime.UtcNow,
+                    Status = DocumentStatus.Pending
+                },
+                new ScheduleDocument
+                {
+                    FacultyId = otherFaculty.Id,
+                    SemesterId = oldSemesterId,
+                    FileKey = scheduleKey,
+                    FileName = "old-schedule.pdf",
+                    FileSize = schedulePdf.Length,
+                    UploadedAt = DateTime.UtcNow,
+                    Status = DocumentStatus.Pending
+                },
+                new ScheduleDocument
+                {
+                    Faculty = new Faculty { FacultyName = "FACULTY_WITHOUT_RESULTS" },
+                    SemesterId = semesterId,
+                    FileKey = scheduleKey,
+                    FileName = "unreported-faculty-schedule.pdf",
+                    FileSize = schedulePdf.Length,
+                    UploadedAt = DateTime.UtcNow,
+                    Status = DocumentStatus.Pending
+                });
             await db.SaveChangesAsync();
         }
 
@@ -308,24 +343,30 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.Equal("application/pdf", downloadResponse.Content.Headers.ContentType?.MediaType);
         var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
         Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(pdf, 0, 5));
-        using var pdfDocument = new iText.Kernel.Pdf.PdfDocument(
-            new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        var pdfText = string.Join(Environment.NewLine,
-            Enumerable.Range(1, pdfDocument.GetNumberOfPages())
-                .Select(page => iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
-                    pdfDocument.GetPage(page))));
+        var pdfText = ReadPdfText(pdf);
         Assert.DoesNotContain("Отчет о проверке остаточных знаний", pdfText);
-        Assert.Contains("График проверки остаточных знаний", pdfText);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(pdfText, "График проверки остаточных знаний"));
+        Assert.Contains("(integration-schedule.pdf)", pdfText);
         Assert.Contains("Приложение 1. Приказ", pdfText);
         Assert.Contains("Приложение 2. Список используемых сокращений", pdfText);
         Assert.Contains("Приложение 3. Таблица результаты проверки остаточных знаний", pdfText);
         Assert.Contains("UNIVERSITY_UNION_FACULTY", pdfText);
         Assert.Contains("ORDER_APPENDIX_MARKER", pdfText);
         Assert.Contains("SCHEDULE_APPENDIX_MARKER", pdfText);
+        Assert.DoesNotContain("missing-schedule.pdf", pdfText);
+        Assert.DoesNotContain("old-schedule.pdf", pdfText);
+        Assert.DoesNotContain("FACULTY_WITHOUT_RESULTS", pdfText);
         Assert.DoesNotContain("TEACHER_APPENDIX_MARKER", pdfText);
         var approvalPosition = pdfText.LastIndexOf("Лист согласования", StringComparison.Ordinal);
         Assert.True(approvalPosition > pdfText.IndexOf("ORDER_APPENDIX_MARKER", StringComparison.Ordinal));
         Assert.True(approvalPosition > pdfText.IndexOf("SCHEDULE_APPENDIX_MARKER", StringComparison.Ordinal));
+    }
+
+    private static string ReadPdfText(byte[] pdf)
+    {
+        using var document = new iText.Kernel.Pdf.PdfDocument(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
+        return string.Join(Environment.NewLine, Enumerable.Range(1, document.GetNumberOfPages())
+            .Select(page => iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(document.GetPage(page))));
     }
 
     private static byte[] CreateMarkerPdf(string marker)

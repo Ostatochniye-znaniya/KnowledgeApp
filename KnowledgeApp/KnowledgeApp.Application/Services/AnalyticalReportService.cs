@@ -21,7 +21,6 @@ public sealed class AnalyticalReportService
     private readonly IFileStorage _storage;
     private readonly IPdfGeneratorService _pdfGenerator;
     private readonly IStudentDirectoryClient _studentDirectory;
-    private readonly TestingService _testingService;
     private readonly ILogger<AnalyticalReportService> _logger;
 
     public AnalyticalReportService(
@@ -29,14 +28,12 @@ public sealed class AnalyticalReportService
         IFileStorage storage,
         IPdfGeneratorService pdfGenerator,
         IStudentDirectoryClient studentDirectory,
-        TestingService testingService,
         ILogger<AnalyticalReportService> logger)
     {
         _context = context;
         _storage = storage;
         _pdfGenerator = pdfGenerator;
         _studentDirectory = studentDirectory;
-        _testingService = testingService;
         _logger = logger;
     }
 
@@ -162,6 +159,10 @@ public sealed class AnalyticalReportService
             .FirstOrDefaultAsync(cancellationToken);
         var appendixDocuments = await BuildAppendixDocuments(
             semesterId,
+            sections.Where(section => section.FacultyId.HasValue)
+                .Select(section => section.FacultyId.GetValueOrDefault())
+                .Distinct()
+                .ToList(),
             cancellationToken);
         var pdf = _pdfGenerator.GenerateAnalyticalReportPdf(new AnalyticalReportPdfDto
         {
@@ -215,6 +216,7 @@ public sealed class AnalyticalReportService
 
     private async Task<IReadOnlyList<AnalyticalReportAppendixDocumentDto>> BuildAppendixDocuments(
         int semesterId,
+        IReadOnlyList<int> facultyIds,
         CancellationToken cancellationToken)
     {
         var documents = new List<AnalyticalReportAppendixDocumentDto>();
@@ -232,50 +234,39 @@ public sealed class AnalyticalReportService
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
-                Content = await ReadStoredPdf(title, order.FileKey, cancellationToken),
+                Content = await ReadStoredPdf(title, order.FileKey, cancellationToken)
+                    ?? throw new StoredFileMissingException($"Файл «{title}» не найден в хранилище."),
                 IsOrder = true
             });
         }
 
-        var generatedSchedules = await _testingService.GetTestingScheduleWithFacultyAsync(semesterId);
-        foreach (var facultySchedules in generatedSchedules
-                     .GroupBy(item => new { item.FacultyId, item.FacultyName })
-                     .OrderBy(group => group.Key.FacultyName))
-        {
-            var schedule = facultySchedules
-                .Select(item => (TestingScheduleDto)item)
-                .ToList();
-            var (effectiveSemesterId, semesterPeriod) =
-                await _testingService.GetScheduleSemesterPeriodAsync(schedule, semesterId);
-            var content = _pdfGenerator.GenerateTestingSchedulePdf(
-                schedule,
-                facultySchedules.Key.FacultyName,
-                facultySchedules.Key.FacultyId,
-                semesterPeriod,
-                effectiveSemesterId);
-            documents.Add(new AnalyticalReportAppendixDocumentDto
-            {
-                Title = $"График проверки остаточных знаний обучающихся. {facultySchedules.Key.FacultyName}",
-                Content = content
-            });
-        }
+        if (facultyIds.Count == 0)
+            return documents;
 
         var schedules = await (
                 from schedule in _context.ScheduleDocuments.AsNoTracking()
                 join faculty in _context.Faculties.AsNoTracking()
                     on schedule.FacultyId equals faculty.Id
-                where schedule.SemesterId == semesterId
+                where schedule.SemesterId == semesterId && facultyIds.Contains(schedule.FacultyId)
                 orderby faculty.FacultyName, schedule.UploadedAt, schedule.Id
-                select new { schedule.FileKey, schedule.FileName, faculty.FacultyName })
+                select new { schedule.Id, schedule.FileKey, schedule.FileName, faculty.FacultyName })
             .ToListAsync(cancellationToken);
 
         foreach (var schedule in schedules)
         {
             var title = $"График проверки остаточных знаний обучающихся. {schedule.FacultyName} ({schedule.FileName})";
+            var content = await ReadStoredPdf(title, schedule.FileKey, cancellationToken);
+            if (content is null)
+            {
+                _logger.LogWarning("График {ScheduleId} за семестр {SemesterId} не добавлен в отчёт: PDF отсутствует в хранилище",
+                    schedule.Id, semesterId);
+                continue;
+            }
+
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
-                Content = await ReadStoredPdf(title, schedule.FileKey, cancellationToken)
+                Content = content
             });
         }
 
@@ -318,6 +309,7 @@ public sealed class AnalyticalReportService
         int rosterStudentCount) =>
         new()
         {
+            FacultyId = section.FacultyId,
             FacultyName = section.FacultyName,
             StudyProgramCode = section.StudyProgramCode,
             StudyProgramName = section.StudyProgramName,
@@ -330,13 +322,15 @@ public sealed class AnalyticalReportService
             Students = section.Students
         };
 
-    private async Task<byte[]> ReadStoredPdf(
+    private async Task<byte[]?> ReadStoredPdf(
         string title,
         string fileKey,
         CancellationToken cancellationToken)
     {
-        await using var source = await _storage.OpenReadAsync(fileKey, cancellationToken)
-            ?? throw new StoredFileMissingException($"Файл «{title}» не найден в хранилище.");
+        await using var source = await _storage.OpenReadAsync(fileKey, cancellationToken);
+        if (source is null)
+            return null;
+
         using var buffer = new MemoryStream();
         await source.CopyToAsync(buffer, cancellationToken);
         var content = buffer.ToArray();
@@ -507,6 +501,7 @@ public sealed class AnalyticalReportService
                     testing.ReportId,
                     testing.GroupId,
                     DisciplineId = discipline.Id,
+                    FacultyId = faculty == null ? (int?)null : faculty.Id,
                     FacultyName = faculty == null ? null : faculty.FacultyName,
                     ProgramCode = program.CypherOfTheDirection,
                     ProgramName = program.Name,
@@ -616,6 +611,7 @@ public sealed class AnalyticalReportService
 
                 return new AnalyticalReportSectionDto
                 {
+                    FacultyId = first.FacultyId,
                     FacultyName = first.FacultyName ?? "Факультет не указан",
                     StudyProgramCode = first.ProgramCode ?? string.Empty,
                     StudyProgramName = first.ProgramName,

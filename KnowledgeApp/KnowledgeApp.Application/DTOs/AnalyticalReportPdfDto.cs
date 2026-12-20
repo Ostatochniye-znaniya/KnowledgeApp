@@ -26,6 +26,7 @@ public sealed class AnalyticalReportAppendixDocumentDto
 
 public sealed class AnalyticalReportSectionDto
 {
+    public int? FacultyId { get; init; }
     public string FacultyName { get; init; } = string.Empty;
     public string StudyProgramCode { get; init; } = string.Empty;
     public string StudyProgramName { get; init; } = string.Empty;
