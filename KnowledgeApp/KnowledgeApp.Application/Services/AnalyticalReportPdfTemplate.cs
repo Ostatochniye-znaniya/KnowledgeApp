@@ -242,7 +242,7 @@ internal static class AnalyticalReportPdfTemplate
     private static void AddContentsRow(Table table, string number, string title, int page, Fonts fonts)
     {
         table.AddCell(ContentsCell(new Paragraph(number).SetFont(fonts.Regular)));
-        table.AddCell(ContentsCell(new Paragraph(title)
+        table.AddCell(ContentsCell(new Paragraph(ReportPdfText.NormalizeDashes(title))
             .SetFont(fonts.Regular)
             .SetTextAlignment(TextAlignment.JUSTIFIED).SetSpacingRatio(1f)).SetPaddingRight(10));
         table.AddCell(ContentsCell(new Paragraph(page.ToString(CultureInfo.InvariantCulture))
@@ -253,7 +253,7 @@ internal static class AnalyticalReportPdfTemplate
     {
         var paragraph = new Paragraph()
             .Add(new Text($"Приложение {appendixNumber}.").SetFont(fonts.Bold))
-            .Add(new Text($" {title}").SetFont(fonts.Regular))
+            .Add(new Text(" " + ReportPdfText.NormalizeDashes(title)).SetFont(fonts.Regular))
             .SetTextAlignment(TextAlignment.JUSTIFIED).SetSpacingRatio(1f);
         table.AddCell(ContentsCell(paragraph, colSpan: 2).SetPaddingRight(10));
         table.AddCell(ContentsCell(new Paragraph(page.ToString(CultureInfo.InvariantCulture))
@@ -612,7 +612,7 @@ internal static class AnalyticalReportPdfTemplate
         Color? background = null)
     {
         var cell = new Cell(rowSpan, colSpan)
-            .Add(new Paragraph(text)
+            .Add(new Paragraph(ReportPdfText.NormalizeDashes(text))
                 .SetFont(font)
                 .SetFontSize(ResultTableFontSize)
                 .SetMultipliedLeading(1f)
@@ -754,7 +754,7 @@ internal static class AnalyticalReportPdfTemplate
         TextAlignment alignment,
         int rowSpan = 1) =>
         new Cell(rowSpan, 1)
-            .Add(new Paragraph(text)
+            .Add(new Paragraph(ReportPdfText.NormalizeDashes(text))
                 .SetFont(font)
                 .SetFontSize(fontSize)
                 .SetMultipliedLeading(1f)
@@ -807,7 +807,7 @@ internal static class AnalyticalReportPdfTemplate
             .SetBorder(Border.NO_BORDER)
             .SetPaddingBottom(28));
         table.AddCell(new Cell()
-            .Add(new Paragraph(string.IsNullOrWhiteSpace(name) ? "________________" : name.Trim())
+            .Add(new Paragraph(string.IsNullOrWhiteSpace(name) ? "________________" : ReportPdfText.NormalizeDashes(name.Trim()))
                 .SetFont(fonts.Regular)
                 .SetFontSize(BodyFontSize)
                 .SetMarginTop(10)
@@ -1025,7 +1025,7 @@ internal static class AnalyticalReportPdfTemplate
     }
 
     private static Paragraph CenteredLine(string text, PdfFont font, float fontSize) =>
-        new Paragraph(text)
+        new Paragraph(ReportPdfText.NormalizeDashes(text))
             .SetFont(font)
             .SetFontSize(fontSize)
             .SetTextAlignment(TextAlignment.CENTER)
@@ -1034,7 +1034,7 @@ internal static class AnalyticalReportPdfTemplate
             .SetMarginBottom(0);
 
     private static void AddParagraph(Document document, string text, PdfFont font, float marginTop = 0) =>
-        document.Add(new Paragraph(text)
+        document.Add(new Paragraph(ReportPdfText.NormalizeDashes(text))
             .SetFont(font)
             .SetFontSize(BodyFontSize)
             .SetMultipliedLeading(1.5f)
@@ -1044,7 +1044,7 @@ internal static class AnalyticalReportPdfTemplate
             .SetMarginBottom(0));
 
     private static void AddCaption(Document document, string text, PdfFont font) =>
-        document.Add(new Paragraph(text)
+        document.Add(new Paragraph(ReportPdfText.NormalizeDashes(text))
             .SetFont(font)
             .SetFontSize(CaptionFontSize)
             .SetMultipliedLeading(1.3f)
@@ -1092,7 +1092,7 @@ internal static class AnalyticalReportPdfTemplate
 
     private static Cell SummaryCell(string text, PdfFont font, float fontSize, TextAlignment alignment, int colSpan = 1) =>
         new Cell(1, colSpan)
-            .Add(new Paragraph(text)
+            .Add(new Paragraph(ReportPdfText.NormalizeDashes(text))
                 .SetFont(font)
                 .SetFontSize(fontSize)
                 .SetMultipliedLeading(1f)

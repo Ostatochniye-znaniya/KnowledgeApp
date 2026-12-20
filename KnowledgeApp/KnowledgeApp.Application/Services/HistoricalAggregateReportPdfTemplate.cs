@@ -11,6 +11,7 @@ using iText.Layout.Borders;
 using iText.Layout.Element;
 using iText.Layout.Properties;
 using KnowledgeApp.Application.DTOs;
+using static KnowledgeApp.Application.Services.ReportPdfText;
 
 namespace KnowledgeApp.Application.Services;
 
@@ -795,9 +796,6 @@ internal static class HistoricalAggregateReportPdfTemplate
             .SetFontColor(color ?? ColorConstants.BLACK)
             .SetTextAlignment(TextAlignment.JUSTIFIED)
             .SetMarginBottom(6));
-
-    private static string NormalizeDashes(string text) =>
-        text.Replace('–', '-').Replace('—', '-');
 
     private static void AddNarrativeParagraphs(
         Document document,

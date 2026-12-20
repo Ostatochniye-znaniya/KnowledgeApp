@@ -93,7 +93,7 @@ public class PdfGeneratorServiceTests
                     StudyProgramName = "Информатика",
                     DepartmentName = "Кафедра \"Автоматика и управление\"",
                     TeacherName = "ППС-1, ППС-2",
-                    GroupName = "221-321",
+                    GroupName = "221–321",
                     DisciplineName = "Базы данных",
                     AssessmentType = "Экзамен",
                     RosterStudentCount = 2,
@@ -161,7 +161,7 @@ public class PdfGeneratorServiceTests
             [
                 new AnalyticalReportAppendixDocumentDto
                 {
-                    Title = "График проверки остаточных знаний обучающихся. Факультет экономики и управления",
+                    Title = "График проверки остаточных знаний обучающихся — Факультет экономики и управления",
                     Content = OnePagePdf("Appended schedule document", PageSize.A4, rotation: 90)
                 },
                 new AnalyticalReportAppendixDocumentDto
@@ -176,6 +176,8 @@ public class PdfGeneratorServiceTests
         var pdf = _service.GenerateAnalyticalReportPdf(report);
         var text = Normalize(DocumentText.FromPdf(pdf, out var pageCount));
 
+        Assert.DoesNotContain("–", text);
+        Assert.DoesNotContain("—", text);
         Assert.Contains("АНАЛИТИЧЕСКИЙ ОТЧЕТ", text);
         Assert.Contains("УТВЕРЖДАЮ", text);
         Assert.Contains("Москва 2026", text);
@@ -185,31 +187,31 @@ public class PdfGeneratorServiceTests
         Assert.Contains("Приложение 1. Приказ №579-ОД от 14.05.2026", text);
         Assert.Contains("Приложение 2. Список используемых сокращений", text);
         Assert.Contains("Приложение 3. Таблица результаты проверки остаточных знаний ИИТ", text);
-        Assert.Contains("Приложение 5. График проверки остаточных знаний обучающихся. Факультет", text);
+        Assert.Contains("Приложение 5. График проверки остаточных знаний обучающихся - Факультет", text);
         Assert.Contains("является инструментом мониторинга оценки уровня знаний обучающихся", text);
         Assert.Contains(
             "за весенний семестр 2025/2026 года обучения проводилась во исполнение Приказа №579-ОД от 14.05.2026 " +
             "«О проведении проверки остаточных знаний обучающихся» (Приложение 1).",
             text);
         Assert.Contains("Период проведения проверки: с 14.05.2026 по 10.07.2026.", text);
-        Assert.Contains("1) Институт информационных технологий (далее – ИИТ) – 2 учебные группы.", text);
-        Assert.Contains("2) Факультет экономики и управления (далее – ФЭиУ) – 1 учебная группа.", text);
-        Assert.Contains("Таблица 1 – Количество обучающихся, принявших участие в проверке остаточных знаний", text);
+        Assert.Contains("1) Институт информационных технологий (далее - ИИТ) - 2 учебные группы.", text);
+        Assert.Contains("2) Факультет экономики и управления (далее - ФЭиУ) - 1 учебная группа.", text);
+        Assert.Contains("Таблица 1 - Количество обучающихся, принявших участие в проверке остаточных знаний", text);
         Assert.Contains("Всего по Университету: 4 75% 0% 25%", text);
-        Assert.Contains("Таблица 2 – Количество групп, дисциплин, форм контроля", text);
+        Assert.Contains("Таблица 2 - Количество групп, дисциплин, форм контроля", text);
         Assert.Contains("Итого: 3 3 2 1", text);
         Assert.Contains("Из них: 2 дисциплины с формой контроля «экзамен» и 1 дисциплина с формой контроля «зачет».",
             text);
-        Assert.Contains("Таблица 3 – Количество образовательных программ", text);
+        Assert.Contains("Таблица 3 - Количество образовательных программ", text);
         Assert.Contains("Итого: 3 1 1 1", text);
         Assert.Contains("Из них: 1 ОП бакалавриата, 1 ОП специалитета, 1 ОП магистратуры.", text);
         Assert.Contains("Список используемых сокращений приведен в Приложении 2.", text);
         Assert.Contains("Проверку ОЗ прошли 2 обучающихся (66,7%).", text);
-        Assert.Contains("ИИТ провел проверку ОЗ обучающихся в срок и в полном объеме – Приложение 3.", text);
+        Assert.Contains("ИИТ провел проверку ОЗ обучающихся в срок и в полном объеме - Приложение 3.", text);
         Assert.Contains("Результаты проверки ОЗ обучающихся ИИТ приведены в таблице 4.", text);
-        Assert.Contains("Таблица 4 – Результаты проверки ОЗ обучающихся ИИТ по дисциплинам с формой контроля «экзамен»",
+        Assert.Contains("Таблица 4 - Результаты проверки ОЗ обучающихся ИИТ по дисциплинам с формой контроля «экзамен»",
             text);
-        Assert.Contains("Таблица 5 – Результаты проверки ОЗ обучающихся ФЭиУ по дисциплинам с формой контроля «зачет»",
+        Assert.Contains("Таблица 5 - Результаты проверки ОЗ обучающихся ФЭиУ по дисциплинам с формой контроля «зачет»",
             text);
         Assert.Contains("1. ОП «Информатика»", text);
         Assert.Contains("221-321 Базы данных 4,5 5,0 2 1 0 1", text);
@@ -341,11 +343,11 @@ public class PdfGeneratorServiceTests
         };
 
         var text = Normalize(DocumentText.FromPdf(_service.GenerateAnalyticalReportPdf(report)));
-        var tableHeadings = System.Text.RegularExpressions.Regex.Matches(text, @"Таблица \d+ –");
+        var tableHeadings = System.Text.RegularExpressions.Regex.Matches(text, @"Таблица \d+ -");
 
         Assert.Equal(23, tableHeadings.Count);
         for (var tableNumber = 1; tableNumber <= 23; tableNumber++)
-            Assert.Contains($"Таблица {tableNumber} –", text);
+            Assert.Contains($"Таблица {tableNumber} -", text);
         Assert.Contains("Результаты проверки ОЗ обучающихся ДИ10 приведены в таблицах 22-23.", text.Replace("- ", "-"));
         Assert.Contains("Приложение 1. Список используемых сокращений", text);
         Assert.Contains("Приложение 11. Таблица результаты проверки остаточных знаний ДИ10", text);
@@ -441,12 +443,14 @@ public class PdfGeneratorServiceTests
 
         Assert.Equal(403, sections.Count);
         Assert.Equal(203, sections.Select(section => section.GroupName).Distinct().Count());
-        Assert.Equal(23, System.Text.RegularExpressions.Regex.Matches(text, @"Таблица \d+ –").Count);
+        Assert.DoesNotContain("–", text);
+        Assert.DoesNotContain("—", text);
+        Assert.Equal(23, System.Text.RegularExpressions.Regex.Matches(text, @"Таблица \d+ -").Count);
         Assert.Contains("Продолжение Таблицы", text);
         Assert.Contains("В ПОЗ участвовали обучающиеся из 203 учебных групп", text);
         Assert.Contains("по 403 дисциплинам", text);
         Assert.Contains("Факультета урбанистики и городского хозяйства", text);
-        Assert.Contains("(далее – ФУиГХ)", text);
+        Assert.Contains("(далее - ФУиГХ)", text);
         Assert.Contains("АОиАТП", text);
         Assert.Contains("ПРИКАЗ", text);
         Assert.Contains("Перечень учебных групп", text);
