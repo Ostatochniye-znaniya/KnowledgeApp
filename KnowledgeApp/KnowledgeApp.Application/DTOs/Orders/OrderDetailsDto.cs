@@ -17,6 +17,7 @@ public sealed class OrderDetailsDto : OrderEssentialsDto
     public DateOnly? TestingStageStartDate { get; set; }
     public DateOnly? TestingStageEndDate { get; set; }
     public DateOnly? OnlineSeminarDate { get; set; }
+    public string Version { get; set; } = string.Empty;
     public long FileSize { get; set; }
     public DateTime CreatedAt { get; set; }
     public int? CreatedByUserId { get; set; }

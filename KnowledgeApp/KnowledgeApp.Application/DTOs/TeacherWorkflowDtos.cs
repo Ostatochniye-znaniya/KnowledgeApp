@@ -43,7 +43,7 @@ public sealed record TeacherReportTaskDto(
 public sealed record TeacherStageDeadlinesDto(
     int OrderId,
     string? OrderNumber,
-    DateOnly OrderDate,
+    DateOnly? OrderDate,
     DateOnly? PreparationStartDate,
     DateOnly? PreparationEndDate,
     DateOnly TestingStartDate,

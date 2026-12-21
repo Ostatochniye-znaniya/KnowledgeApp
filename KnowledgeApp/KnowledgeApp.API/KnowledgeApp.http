@@ -32,7 +32,6 @@ POST {{KnowledgeApp_HostAddress}}/csh/api/createOrder
 Content-Type: application/json
 
 {
-  "orderDate": "2026-10-18",
   "semesterId": 1,
   "educationControlDepartmentHead": "Иванов Иван Иванович",
   "educationalMethodicalCenterHead": "Петрова Анна Сергеевна",
@@ -58,11 +57,46 @@ GET {{KnowledgeApp_HostAddress}}/csh/api/getOrdersEssentials
 Accept: application/json
 
 ### Проверить сводку
+# @name orderDetails
 GET {{KnowledgeApp_HostAddress}}/csh/api/getOrderDetails/{{createOrder.response.body.$.id}}
 
-### Одобрить от имени ЛПР и запустить планирование
-POST {{KnowledgeApp_HostAddress}}/csh/api/approveOrder/{{createOrder.response.body.$.id}}
-
-### Скачать PDF после одобрения
+### Скачать DOCX в текущем статусе без запуска подбора
 GET {{KnowledgeApp_HostAddress}}/csh/api/getOrder/{{createOrder.response.body.$.id}}
-Accept: application/pdf
+Accept: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+
+### Перевести в проект и запустить подбор
+# @name project
+POST {{KnowledgeApp_HostAddress}}/csh/api/startOrderProject/{{createOrder.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "version": "{{orderDetails.response.body.$.version}}"
+}
+
+### Сохранить реквизиты проекта. При заполнении номера и даты приказ будет утверждён
+PUT {{KnowledgeApp_HostAddress}}/csh/api/updateOrder/{{createOrder.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "semesterId": 1,
+  "educationControlDepartmentHead": "Иванов Иван Иванович",
+  "educationalMethodicalCenterHead": "Петрова Анна Сергеевна",
+  "inspectionSummaryDeadline": "2026-12-30",
+  "surveySummaryDeadline": "2026-12-30",
+  "surveyStartDate": "2026-11-01",
+  "surveyEndDate": "2026-12-15",
+  "requiresPaperReports": true,
+  "paperReportDeadline": "2026-12-25",
+  "electronicReportDeadline": "2026-12-23",
+  "testingStartDate": "2026-10-19",
+  "testingEndDate": "2026-12-30",
+  "preparationStartDate": "2026-10-19",
+  "preparationEndDate": "2026-10-31",
+  "onlineSeminarDate": "2026-10-22",
+  "testingStageStartDate": "2026-11-01",
+  "testingStageEndDate": "2026-12-15",
+  "resultsProcessingStartDate": "2026-12-16",
+  "number": "1218-ОД",
+  "orderDate": "2026-10-18",
+  "version": "{{project.response.body.$.version}}"
+}

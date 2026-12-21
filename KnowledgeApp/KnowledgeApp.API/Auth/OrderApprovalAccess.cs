@@ -41,7 +41,7 @@ public sealed class OrderApprovalAccess(
         catch (Exception e) when (!ct.IsCancellationRequested &&
             e is HttpRequestException or OperationCanceledException or JsonException or FormatException or NotSupportedException)
         {
-            logger.LogWarning("Не удалось проверить право одобрения приказа: {ErrorType}", e.GetType().Name);
+            logger.LogWarning("Не удалось проверить права на изменение приказа: {ErrorType}", e.GetType().Name);
             return false;
         }
 

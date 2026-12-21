@@ -381,7 +381,7 @@ public sealed class StatisticsService
 
     private Task<Order?> ResolveOrder(int semesterId, CancellationToken cancellationToken) =>
         _context.Orders.AsNoTracking()
-            .Where(o => o.SemesterId == semesterId && o.Status == "issued")
+            .Where(o => o.SemesterId == semesterId && (o.Status == "issued" || o.Status == "project"))
             .OrderByDescending(o => o.Id)
             .FirstOrDefaultAsync(cancellationToken);
 

@@ -85,11 +85,11 @@ internal static class HodParticipationChecks
                     && !await db.TestingPlanningStates.AnyAsync(), "Чтение пустой БД не создаёт план");
                 await Reject<PlanningRuleException>(() => planning.AutoFill(default));
                 var storage = new ApprovalTestStorage();
-                var orders = new OrderService(new OrderRepository(db), new OrderPdfGenerator(), storage, actor,
+                var orders = new OrderService(new OrderRepository(db), new OrderDocxGenerator(new DocxGeneratorService()), storage, actor,
                     Microsoft.Extensions.Logging.Abstractions.NullLogger<OrderService>.Instance, planning);
-                var orderId = await orders.Create(new()
+                var fields = new KnowledgeApp.Application.DTOs.Orders.UpdateOrderDto
                 {
-                    SemesterId = current.Id, OrderDate = new(2026, 9, 1),
+                    SemesterId = current.Id,
                     EducationControlDepartmentHead = "Иванов И.И.", EducationalMethodicalCenterHead = "Петров П.П.",
                     TestingStartDate = new(2026, 9, 1), TestingEndDate = new(2026, 12, 31),
                     PreparationStartDate = new(2026, 9, 1), PreparationEndDate = new(2026, 9, 30),
@@ -98,16 +98,47 @@ internal static class HodParticipationChecks
                     SurveyStartDate = new(2026, 10, 1), SurveyEndDate = new(2026, 11, 30),
                     SurveySummaryDeadline = new(2026, 12, 30), ElectronicReportDeadline = new(2026, 12, 20),
                     OnlineSeminarDate = new(2026, 9, 10), RequiresPaperReports = false
-                }, default);
-                await Reject<DocumentAccessException>(() => orders.OpenFile(orderId, default));
-                Check(await planning.Get(null, null, default) is null, "Создание приказа не запускает подбор");
-                var approved = await orders.Approve(orderId, default);
-                var repeated = await orders.Approve(orderId, default);
-                Check(approved.Status == "issued" && repeated.Number is null && storage.Files.Count == 1
+                };
+                var orderId = await orders.Create(fields, default);
+                var draft = await orders.GetDetails(orderId, default);
+                var preview = await orders.OpenFile(orderId, default);
+                using (var docx = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(preview.Content, false))
+                {
+                    var error = new DocumentFormat.OpenXml.Validation.OpenXmlValidator(
+                        DocumentFormat.OpenXml.FileFormatVersions.Office2019).Validate(docx).FirstOrDefault();
+                    Check(error == null, $"Некорректный DOCX: {error?.Description} {error?.Path?.XPath}");
+                    var body = docx.MainDocumentPart!.Document.Body!;
+                    Check(preview.ContentType == OrderDocxGenerator.ContentType && body.InnerText.Contains("ЧЕРНОВИК")
+                        && body.InnerText.Contains("Приложение № 2") && body.InnerText.Contains("2026/2027"),
+                        "Предпросмотр содержит редактируемый приказ с приложениями");
+                }
+                Check(draft.Status == "draft" && await planning.Get(null, null, default) is null,
+                    "Скачивание черновика не запускает подбор");
+                var project = await orders.StartProject(orderId, draft.Version, default);
+                var repeated = await orders.StartProject(orderId, draft.Version, default);
+                Check(project.Status == "project" && repeated.Version == project.Version && storage.Files.Count == 1
                     && (await planning.Get(null, null, default))?.CurrentSemesterId == current.Id,
-                    "Одобрение запускает подбор один раз и сохраняет приказ без номера");
-                using var pdf = (await orders.OpenFile(orderId, default)).Content;
-                Check(pdf.Length > 0, "После одобрения доступен PDF");
+                    "Перевод в проект запускает подбор один раз");
+                fields.Version = project.Version;
+                fields.Number = "1218-ОД";
+                fields.OnlineSeminarDate = new(2026, 9, 12);
+                var partial = await orders.Update(orderId, fields, default);
+                Check(partial.Status == "project" && partial.OnlineSeminarDate == fields.OnlineSeminarDate,
+                    "Проект доступен для редактирования до окончания регистрации");
+                await Reject<DocumentConflictException>(() => orders.Update(orderId, fields, default));
+                fields.Version = partial.Version;
+                fields.OrderDate = new(2026, 9, 1);
+                var registered = await orders.Update(orderId, fields, default);
+                Check(registered.Status == "issued" && storage.Files.Count == 1, "Регистрация утверждает приказ");
+                fields.Version = registered.Version;
+                await Reject<DocumentConflictException>(() => orders.Update(orderId, fields, default));
+                using (var docx = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(
+                    (await orders.OpenFile(orderId, default)).Content, false))
+                {
+                    var text = docx.MainDocumentPart!.Document.InnerText;
+                    Check(text.Contains("1218-ОД") && text.Contains("12.09.2026") && !text.Contains("ЧЕРНОВИК"),
+                        "После регистрации Word содержит номер и обновлённые даты");
+                }
                 await using var parallelDb = new KnowledgeTestDbContext();
                 var parallelPlanning = new GroupsTestingService(parallelDb, settings, clock, actor);
                 var firstPlans = await Task.WhenAll(planning.AutoFill(default), parallelPlanning.AutoFill(default));

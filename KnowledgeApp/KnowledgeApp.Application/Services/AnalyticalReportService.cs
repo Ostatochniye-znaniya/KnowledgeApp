@@ -6,6 +6,7 @@ using KnowledgeApp.Application.Interfaces;
 using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Entities;
 using KnowledgeApp.Infrastructure.Storage;
+using KnowledgeApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Text;
@@ -20,6 +21,8 @@ public sealed class AnalyticalReportService
     private const string HistoricalGeneratedFileName = "Сводный_аналитический_отчёт_2023-2024.pdf";
     private readonly KnowledgeTestDbContext _context;
     private readonly IFileStorage _storage;
+    private readonly OrderPdfGenerator _orderPdf;
+    private readonly OrderRepository _orders;
     private readonly IPdfGeneratorService _pdfGenerator;
     private readonly TestingService _testingService;
     private readonly ILogger<AnalyticalReportService> _logger;
@@ -28,11 +31,15 @@ public sealed class AnalyticalReportService
         KnowledgeTestDbContext context,
         IFileStorage storage,
         IPdfGeneratorService pdfGenerator,
+        OrderPdfGenerator orderPdf,
+        OrderRepository orders,
         TestingService testingService,
         ILogger<AnalyticalReportService> logger)
     {
         _context = context;
         _storage = storage;
+        _orderPdf = orderPdf;
+        _orders = orders;
         _pdfGenerator = pdfGenerator;
         _testingService = testingService;
         _logger = logger;
@@ -253,7 +260,10 @@ public sealed class AnalyticalReportService
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
-                Content = await ReadStoredPdf(title, order.FileKey, cancellationToken)
+                Content = order.FileKey.EndsWith(".docx", StringComparison.OrdinalIgnoreCase)
+                    ? _orderPdf.Generate(await _orders.GetDetails(order.Id, cancellationToken)
+                        ?? throw new DocumentNotFoundException("Приказ не найден"))
+                    : await ReadStoredPdf(title, order.FileKey, cancellationToken)
             });
         }
 

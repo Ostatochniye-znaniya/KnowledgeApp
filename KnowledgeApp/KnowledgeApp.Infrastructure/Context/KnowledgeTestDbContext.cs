@@ -443,7 +443,7 @@ public partial class KnowledgeTestDbContext : DbContext
             entity.HasKey(e => e.Id).HasName("PRIMARY");
 
             entity.ToTable("orders", table => table.HasCheckConstraint(
-                "CK_orders_status", "`status` IN ('draft', 'issued')"));
+                "CK_orders_status", "`status` IN ('draft', 'project', 'issued')"));
 
             entity.Property(e => e.Id).HasColumnName("id").ValueGeneratedOnAdd();
             entity.Property(e => e.Number)

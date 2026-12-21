@@ -12,7 +12,7 @@ public class Order
 
     public string Status { get; set; } = "issued";
 
-    public DateOnly OrderDate { get; set; }
+    public DateOnly? OrderDate { get; set; }
 
     public int SemesterId { get; set; }
 

@@ -62,8 +62,8 @@ public sealed partial class GroupsTestingService(
             var snapshot = await Load(ct);
             if (request is null && (state.InitializedAt is null || state.CurrentSemesterId != snapshot.Current.Id)
                 && !await context.Orders.AnyAsync(o => o.SemesterId == snapshot.Current.Id
-                    && o.Status == OrderStatuses.Issued, ct))
-                throw new PlanningRuleException("Сначала одобрите приказ на текущий семестр.");
+                    && (o.Status == OrderStatuses.Issued || o.Status == OrderStatuses.Project), ct))
+                throw new PlanningRuleException("Сначала переведите приказ на текущий семестр в проект.");
             if (request is not null)
             {
                 if (state.InitializedAt is null || state.CurrentSemesterId != snapshot.Current.Id
@@ -93,13 +93,13 @@ public sealed partial class GroupsTestingService(
             return response;
         });
 
-    // Используем транзакцию одобрения приказа, чтобы план и статус сохранились вместе.
+    // Используем транзакцию перевода в проект, чтобы план и статус сохранились вместе.
     internal async Task StartForOrder(int semesterId, CancellationToken ct)
     {
         var state = await context.LockTestingPlan(ct);
         var snapshot = await Load(ct);
         if (semesterId != snapshot.Current.Id)
-            throw new PlanningRuleException("Одобрить можно приказ на текущий семестр. Проверьте семестр проведения проверки.");
+            throw new PlanningRuleException("Перевести в проект можно только приказ на текущий семестр.");
         await SavePlan(state, snapshot, false, ct);
     }
 

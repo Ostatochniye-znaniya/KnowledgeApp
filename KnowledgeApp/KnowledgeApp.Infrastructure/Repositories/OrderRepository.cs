@@ -27,44 +27,50 @@ public class OrderRepository
     {
         var entity = new Order
         {
-            Number = order.Number,
             CreationToken = creationToken,
-            Name = order.Name,
-            Status = order.Status,
-            OrderDate = order.OrderDate,
-            SemesterId = order.SemesterId,
-            EducationControlDepartmentHead = order.EducationControlDepartmentHead,
-            EducationalMethodicalCenterHead = order.EducationalMethodicalCenterHead,
-            InspectionSummaryDeadline = order.InspectionSummaryDeadline,
-            SurveySummaryDeadline = order.SurveySummaryDeadline,
-            PaperReportDeadline = order.PaperReportDeadline,
-            RequiresPaperReports = order.RequiresPaperReports,
-            ElectronicReportDeadline = order.ElectronicReportDeadline,
-            TestingStartDate = order.TestingStartDate,
-            TestingEndDate = order.TestingEndDate,
-            SurveyStartDate = order.SurveyStartDate,
-            SurveyEndDate = order.SurveyEndDate,
-            PreparationStartDate = order.PreparationStartDate,
-            PreparationEndDate = order.PreparationEndDate,
-            ResultsProcessingStartDate = order.ResultsProcessingStartDate,
-            TestingStageStartDate = order.TestingStageStartDate, TestingStageEndDate = order.TestingStageEndDate,
-            OnlineSeminarDate = order.OnlineSeminarDate,
-            FileKey = order.FileKey,
-            FileSize = order.FileSize,
             CreatedAt = createdAt,
             CreatedByUserId = createdByUserId
         };
 
+        Apply(entity, order);
         _context.Orders.Add(entity);
         await _context.SaveChangesAsync();
         return entity.Id;
+    }
+
+    public static void Apply(Order entity, OrderModel order)
+    {
+        entity.Number = order.Number;
+        entity.Name = order.Name;
+        entity.Status = order.Status;
+        entity.OrderDate = order.OrderDate;
+        entity.SemesterId = order.SemesterId;
+        entity.EducationControlDepartmentHead = order.EducationControlDepartmentHead;
+        entity.EducationalMethodicalCenterHead = order.EducationalMethodicalCenterHead;
+        entity.InspectionSummaryDeadline = order.InspectionSummaryDeadline;
+        entity.SurveySummaryDeadline = order.SurveySummaryDeadline;
+        entity.PaperReportDeadline = order.PaperReportDeadline;
+        entity.RequiresPaperReports = order.RequiresPaperReports;
+        entity.ElectronicReportDeadline = order.ElectronicReportDeadline;
+        entity.TestingStartDate = order.TestingStartDate;
+        entity.TestingEndDate = order.TestingEndDate;
+        entity.SurveyStartDate = order.SurveyStartDate;
+        entity.SurveyEndDate = order.SurveyEndDate;
+        entity.PreparationStartDate = order.PreparationStartDate;
+        entity.PreparationEndDate = order.PreparationEndDate;
+        entity.ResultsProcessingStartDate = order.ResultsProcessingStartDate;
+        entity.TestingStageStartDate = order.TestingStageStartDate;
+        entity.TestingStageEndDate = order.TestingStageEndDate;
+        entity.OnlineSeminarDate = order.OnlineSeminarDate;
+        entity.FileKey = order.FileKey;
+        entity.FileSize = order.FileSize;
     }
 
     public async Task<List<OrderModel>> GetAll(string? status = null)
     {
         return await _context.Orders.AsNoTracking()
             .Where(o => status == null || o.Status == status)
-            .OrderByDescending(o => o.OrderDate)
+            .OrderByDescending(o => o.CreatedAt)
             .ThenByDescending(o => o.Id)
             .Select(o => new OrderModel
             {
