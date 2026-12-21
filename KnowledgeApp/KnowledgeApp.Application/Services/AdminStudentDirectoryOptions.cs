@@ -8,7 +8,7 @@ public sealed class AdminStudentDirectoryOptions
     public const string UserDataCookie = "user_data";
     public const string AccessTokenCookie = "access_token";
 
-    public string BaseUrl { get; set; } = "https://admin.pd.dezzzmond.online";
+    public string BaseUrl { get; set; } = "https://dev.admin.pd.dezzzmond.online";
     /// <summary>Маршрут Admin API со студентами группы: GET {StudentsPath}?group=...</summary>
     public string StudentsPath { get; set; } = "/api/v1/mplk/students";
 

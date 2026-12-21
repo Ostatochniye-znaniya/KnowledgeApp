@@ -1,3 +1,4 @@
+using KnowledgeApp.API.Auth;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
@@ -25,7 +26,7 @@ public class AuthPolytechController : ControllerBase
 
         _authApiUrl = Environment.GetEnvironmentVariable("AUTH_API_URL")
                       ?? _configuration["Auth:AuthApiUrl"]
-                      ?? "https://admin.pd.dezzzmond.online/api/v1/users";
+                      ?? $"{AdminApiAuthSettings.BaseUrl(_configuration)}/api/v1/users";
     }
 
     [HttpPost("login")]
