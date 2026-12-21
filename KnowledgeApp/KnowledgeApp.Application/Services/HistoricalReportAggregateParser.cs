@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using iText.Kernel.Colors;
 using iText.Kernel.Pdf;
+using iText.Kernel.Pdf.Canvas;
 using iText.Kernel.Pdf.Canvas.Parser;
 using iText.Kernel.Pdf.Canvas.Parser.Data;
 using iText.Kernel.Pdf.Canvas.Parser.Listener;
@@ -28,10 +30,6 @@ public static class HistoricalReportAggregateParser
         @"(?<![\d.,])(?<first>\d+(?:[,.]\d+)?%?)\s+(?<second>\d+(?:[,.]\d+)?%?)\s+(?<roster>\d+)\s+(?<passed>\d+)\s+(?<notAdmitted>\d+)\s+(?<absent>\d+)(?!\d)",
         RegexOptions.CultureInvariant);
 
-    private static readonly Regex CoordinateRowNumber = new(
-        @"^\d+\.\d+\.$",
-        RegexOptions.CultureInvariant);
-
     public static HistoricalReportAggregateDto Parse(byte[] pdfBytes, string period)
     {
         ArgumentNullException.ThrowIfNull(pdfBytes);
@@ -40,8 +38,17 @@ public static class HistoricalReportAggregateParser
         using var pdf = new PdfDocument(new PdfReader(new MemoryStream(pdfBytes, writable: false)));
         var pageTexts = new List<string>(pdf.GetNumberOfPages());
         var positionRows = new List<(string Number, string Group, string Discipline)>();
+        var positionMetricRows = new List<(
+            string Number,
+            string Group,
+            int? RosterCount,
+            int? PassedCount,
+            int? NotAdmittedCount,
+            int? AbsentCount)>();
         var positionAppendixRows = new List<(int AppendixNumber, string Group, string Details)>();
         var activeAppendixNumber = 0;
+        var appendixSectionStarted = false;
+        var appendixColumnStarts = new Dictionary<int, float[]>();
         for (var pageNumber = 1; pageNumber <= pdf.GetNumberOfPages(); pageNumber++)
         {
             var page = pdf.GetPage(pageNumber);
@@ -50,18 +57,36 @@ public static class HistoricalReportAggregateParser
             foreach (var line in pageText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var appendixMatch = Regex.Match(line.Trim(), @"^Приложение\s+(?<number>\d{1,2})\s*\.?$");
-                if (appendixMatch.Success &&
-                    int.TryParse(appendixMatch.Groups["number"].Value, out var appendixNumber) &&
-                    appendixNumber is >= 3 and <= 12)
+                if (!appendixMatch.Success ||
+                    !int.TryParse(appendixMatch.Groups["number"].Value, out var appendixNumber))
+                    continue;
+                if (appendixNumber == 1)
+                {
+                    appendixSectionStarted = true;
+                    activeAppendixNumber = 0;
+                }
+                else if (appendixSectionStarted && appendixNumber is >= 3 and <= 12)
                     activeAppendixNumber = appendixNumber;
             }
 
             var listener = new PositionListener();
             new PdfCanvasProcessor(listener).ProcessPageContent(page);
             positionRows.AddRange(ReadPositionRows(listener.Chunks));
-            if (activeAppendixNumber is >= 3 and <= 12)
+            positionMetricRows.AddRange(ReadPositionAssessmentMetrics(listener.Chunks));
+            if (appendixSectionStarted && activeAppendixNumber is >= 3 and <= 12)
             {
-                positionAppendixRows.AddRange(ReadPositionAppendixRows(listener.Chunks)
+                var previousColumnStarts = appendixColumnStarts.TryGetValue(
+                    activeAppendixNumber,
+                    out var cachedColumnStarts)
+                    ? cachedColumnStarts
+                    : null;
+                var appendixRows = ReadPositionAppendixRows(
+                    listener.Chunks,
+                    previousColumnStarts,
+                    out var detectedColumnStarts);
+                if (detectedColumnStarts is not null)
+                    appendixColumnStarts[activeAppendixNumber] = detectedColumnStarts;
+                positionAppendixRows.AddRange(appendixRows
                     .Select(row => (activeAppendixNumber, row.Group, row.Details)));
             }
         }
@@ -75,27 +100,21 @@ public static class HistoricalReportAggregateParser
         var facultySummaries = ParseFacultySummaries(reportText);
         var assessmentTables = ParseAssessmentTables(reportText);
         AddPositionExtractedDisciplineNames(assessmentTables, positionRows);
+        AddPositionExtractedAssessmentMetrics(assessmentTables, positionMetricRows);
+        var incompleteAssessmentRows = assessmentTables
+            .SelectMany(table => table.Rows.Select(row => (table.TableNumber, Row: row)))
+            .Where(item =>
+                string.IsNullOrWhiteSpace(item.Row.DisciplineName) ||
+                item.Row.RosterCount is null ||
+                item.Row.PassedCount is null ||
+                item.Row.NotAdmittedCount is null ||
+                item.Row.AbsentCount is null)
+            .ToList();
         var appendices = ParseAppendices(reportText, positionAppendixRows);
         var abbreviations = ParseAbbreviations(reportText);
         var originalOrderAppendixPdf = ExtractOrderAppendixPdf(pdf, pageTexts);
         var introduction = ParseIntroduction(pageTexts);
         var facultyOverviews = ParseFacultyOverviews(pageTexts);
-        var summaryAfterTable1 = ExtractParagraphBlock(
-            reportText,
-            @"В Таблице 2 представлены данные",
-            @"(?m)^\s*Таблица\s+2\s*[–-]");
-        var summaryAfterTable2 = ExtractParagraphBlock(
-            reportText,
-            @"В проверке ОЗ участвовали обучающиеся из 203 учебных групп",
-            @"(?m)^\s*Таблица\s+3\s*[–-]");
-        var summaryAfterTable3 = ExtractParagraphBlock(
-            reportText,
-            @"В рамках проверки было охвачено 118 ОП",
-            @"(?m)^\s*1\s+Результаты проверки остаточных знаний");
-        var conclusions = ExtractParagraphBlock(
-            reportText,
-            @"(?m)^\s*Выводы\s*$",
-            @"(?m)^\s*Приложение\s+1\s*$");
 
         if (facultySummaries.Count != 10 ||
             assessmentTables.Count != 20 ||
@@ -107,11 +126,7 @@ public static class HistoricalReportAggregateParser
             introduction.Count == 0 ||
             facultyOverviews.Count != 10 ||
             facultyOverviews.Any(section => section.Paragraphs.Count == 0 || section.Name.Length == 0) ||
-            assessmentTables.Any(table => table.DiscussionParagraphs.Count == 0) ||
-            summaryAfterTable1.Count == 0 ||
-            summaryAfterTable2.Count == 0 ||
-            summaryAfterTable3.Count == 0 ||
-            conclusions.Count == 0)
+            incompleteAssessmentRows.Count > 0)
             throw new InvalidDataException(
                 $"Не удалось полностью разобрать отчёт: сводок {facultySummaries.Count}/10, " +
                 $"таблиц результатов {assessmentTables.Count}/20, строк " +
@@ -119,12 +134,19 @@ public static class HistoricalReportAggregateParser
                 $"приложений {appendices.Count}/10, групп в приложениях " +
                 $"{appendices.Sum(appendix => appendix.Groups.Count)}/203 " +
                 $"({string.Join(", ", appendices.Select(item => $"{item.FacultyAbbreviation}:{item.Groups.Count}"))}), " +
-                $"сокращений {abbreviations.Count}/55, введение {introduction.Count}, " +
+                $"строк с неполными данными {incompleteAssessmentRows.Count} " +
+                $"({string.Join(", ", incompleteAssessmentRows.Take(5).Select(item => $"{item.TableNumber}/{item.Row.Number}/{item.Row.GroupName} " +
+                    $"[{string.Join("/", new[] {
+                        string.IsNullOrWhiteSpace(item.Row.DisciplineName) ? "discipline" : null,
+                        item.Row.RosterCount is null ? "roster" : null,
+                        item.Row.PassedCount is null ? "passed" : null,
+                        item.Row.NotAdmittedCount is null ? "not-admitted" : null,
+                        item.Row.AbsentCount is null ? "absent" : null
+                    }.Where(value => value is not null))}]"))}), " +
+                $"сокращений {abbreviations.Count}/55, " +
+                $"введение {introduction.Count}, " +
                 $"разделов факультетов {facultyOverviews.Count}/10 " +
-                $"({facultyOverviews.Count(section => section.Paragraphs.Count > 0)} заполнено), " +
-                $"обсуждений таблиц {assessmentTables.Count(table => table.DiscussionParagraphs.Count > 0)}/20, " +
-                $"сводных пояснений {summaryAfterTable1.Count},{summaryAfterTable2.Count},{summaryAfterTable3.Count}, " +
-                $"выводы {conclusions.Count}.");
+                $"({facultyOverviews.Count(section => section.Paragraphs.Count > 0)} заполнено).");
 
         var totals = ParseSummaryTotals(reportText);
         var facultyByName = facultySummaries.ToDictionary(item => item.Abbreviation, StringComparer.Ordinal);
@@ -135,7 +157,6 @@ public static class HistoricalReportAggregateParser
             {
                 Abbreviation = attendance.Abbreviation,
                 Name = facultyOverviews[Array.IndexOf(FacultyAbbreviations, abbreviation)].Name,
-                OverviewParagraphs = facultyOverviews[Array.IndexOf(FacultyAbbreviations, abbreviation)].Paragraphs,
                 RosterCount = attendance.RosterCount,
                 ParticipationPercent = attendance.ParticipationPercent,
                 NotAdmittedPercent = attendance.NotAdmittedPercent,
@@ -176,10 +197,6 @@ public static class HistoricalReportAggregateParser
             TotalSpecialistProgramCount = totals.SpecialistProgramCount,
             TotalMasterProgramCount = totals.MasterProgramCount,
             IntroductionParagraphs = introduction,
-            SummaryAfterTable1Paragraphs = summaryAfterTable1,
-            SummaryAfterTable2Paragraphs = summaryAfterTable2,
-            SummaryAfterTable3Paragraphs = summaryAfterTable3,
-            ConclusionParagraphs = conclusions,
             OriginalOrderAppendixPdf = originalOrderAppendixPdf,
             Abbreviations = abbreviations,
             Faculties = mergedFaculty,
@@ -239,7 +256,6 @@ public static class HistoricalReportAggregateParser
                 AssessmentType = heading.Groups["type"].Value.StartsWith("зач", StringComparison.OrdinalIgnoreCase)
                     ? "зачёт"
                     : "экзамен",
-                DiscussionParagraphs = ParseTableDiscussion(reportText, tableNumber),
                 Rows = rows
             });
         }
@@ -322,32 +338,6 @@ public static class HistoricalReportAggregateParser
         return overviewPages;
     }
 
-    private static List<string> ParseTableDiscussion(string reportText, int tableNumber)
-    {
-        var endPattern = tableNumber < 23
-            ? $@"(?m)^\s*Таблица\s+{tableNumber + 1}\s*[–-]\s*Результаты проверки ОЗ"
-            : @"(?m)^\s*Выводы\s*$";
-        return ExtractParagraphBlock(
-            reportText,
-            $@"В Таблице\s+{tableNumber}\s+отражены результаты ПОЗ",
-            endPattern);
-    }
-
-    private static List<string> ExtractParagraphBlock(
-        string text,
-        string startPattern,
-        string endPattern)
-    {
-        var options = RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant;
-        var start = Regex.Match(text, startPattern, options);
-        if (!start.Success)
-            return [];
-        var end = new Regex(endPattern, options).Match(text, start.Index + start.Length);
-        if (!end.Success || end.Index <= start.Index)
-            return [];
-        return NormalizeParagraphs(text[start.Index..end.Index].Split(new[] { '\r', '\n' }));
-    }
-
     private static List<string> ExtractParagraphsFromPages(
         IReadOnlyList<string> pages,
         int startPage,
@@ -399,8 +389,15 @@ public static class HistoricalReportAggregateParser
     }
 
     internal static IReadOnlyList<(string Group, string Details)> ReadPositionAppendixRows(
-        IReadOnlyList<(float X, float Y, string Text)> chunks)
+        IReadOnlyList<(float X, float Y, string Text)> chunks) =>
+        ReadPositionAppendixRows(chunks, null, out _);
+
+    internal static IReadOnlyList<(string Group, string Details)> ReadPositionAppendixRows(
+        IReadOnlyList<(float X, float Y, string Text)> chunks,
+        float[]? previousColumnStarts,
+        out float[]? detectedColumnStarts)
     {
+        detectedColumnStarts = null;
         var ordered = chunks.OrderByDescending(chunk => chunk.Y).ThenBy(chunk => chunk.X).ToList();
         var lines = new List<List<(float X, float Y, string Text)>>();
         foreach (var chunk in ordered)
@@ -412,14 +409,57 @@ public static class HistoricalReportAggregateParser
                 line.Add(chunk);
         }
 
-        var anchors = lines
-            .Where(line => line[0].Y is >= 70 and <= 420)
-            .Select(line => (Group: JoinChunks(line.Where(chunk => chunk.X is >= 70 and < 130)), line[0].Y))
-            .Where(anchor => Regex.IsMatch(
-                anchor.Group,
-                @"^\d{3}-\d{3,4}$",
-                RegexOptions.CultureInvariant))
+        var identifierLines = lines
+            .Where(line => line[0].Y >= 70f)
+            .Select(line =>
+            {
+                var identifier = JoinChunks(line.Where(chunk => chunk.X is >= 70 and < 130));
+                return (Identifier: identifier, Y: line[0].Y);
+            })
             .ToList();
+        var anchors = new List<(string Group, float Y)>();
+        for (var index = 0; index < identifierLines.Count; index++)
+        {
+            var identifier = identifierLines[index].Identifier;
+            var groupMatch = Regex.Match(
+                identifier,
+                @"^(?:\d{1,2}(?:\.\d+)?\.?\s*)?(?<group>\d{3}-\d{3,4})(?=\D|$)",
+                RegexOptions.CultureInvariant);
+            if (groupMatch.Success)
+            {
+                anchors.Add((groupMatch.Groups["group"].Value, identifierLines[index].Y));
+                continue;
+            }
+
+            var prefixMatch = Regex.Match(
+                identifier,
+                @"^(?:\d{1,2}(?:\.\d+)?\.?\s*)?(?<prefix>\d{3})-",
+                RegexOptions.CultureInvariant);
+            if (!prefixMatch.Success || index + 1 >= identifierLines.Count)
+                continue;
+
+            var continuation = identifierLines[index + 1];
+            var suffixMatch = Regex.Match(
+                continuation.Identifier,
+                @"^(?<suffix>\d{3,4})|^\d{1,2}(?:\.\d+)?\.?\s*(?<suffix>\d{3,4})",
+                RegexOptions.CultureInvariant);
+            if (suffixMatch.Success)
+                anchors.Add((
+                    $"{prefixMatch.Groups["prefix"].Value}-{suffixMatch.Groups["suffix"].Value}",
+                    identifierLines[index].Y));
+        }
+        if (anchors.Count == 0)
+            return [];
+
+        detectedColumnStarts = TryGetAppendixColumnStarts(lines, anchors[0].Y);
+        var columnStarts = detectedColumnStarts ?? previousColumnStarts ??
+        [
+            130f,
+            290f,
+            430f,
+            590f,
+            655f
+        ];
         var rows = new List<(string Group, string Details)>();
         for (var index = 0; index < anchors.Count; index++)
         {
@@ -427,21 +467,26 @@ public static class HistoricalReportAggregateParser
             var bottom = index + 1 < anchors.Count ? anchors[index + 1].Y : 70f;
             var rowChunks = ordered.Where(chunk =>
                 chunk.Y <= top + 1.2f && chunk.Y > bottom + 1.2f && chunk.Y > 70f);
-            var direction = JoinPositionColumn(rowChunks.Where(chunk => chunk.X is >= 130 and < 290));
-            var program = JoinPositionColumn(rowChunks.Where(chunk => chunk.X is >= 290 and < 430));
-            var disciplines = JoinPositionColumn(rowChunks.Where(chunk => chunk.X is >= 430 and < 590));
-            var departments = JoinPositionColumn(rowChunks.Where(chunk => chunk.X is >= 590 and < 655));
-            var teachers = JoinPositionColumn(rowChunks.Where(chunk => chunk.X >= 655));
+            var direction = JoinPositionColumn(rowChunks.Where(chunk =>
+                chunk.X >= columnStarts[0] - 2f && chunk.X < columnStarts[1]));
+            var program = JoinPositionColumn(rowChunks.Where(chunk =>
+                chunk.X >= columnStarts[1] && chunk.X < columnStarts[2]));
+            var disciplines = JoinPositionColumn(rowChunks.Where(chunk =>
+                chunk.X >= columnStarts[2] && chunk.X < columnStarts[3]));
+            var departments = JoinPositionColumn(rowChunks.Where(chunk =>
+                chunk.X >= columnStarts[3] && chunk.X < columnStarts[4]));
+            var teachers = JoinPositionColumn(rowChunks.Where(chunk => chunk.X >= columnStarts[4]));
 
-            if (direction.Length == 0 || program.Length == 0 || disciplines.Length == 0)
+            if (direction.Length == 0 && program.Length == 0 && disciplines.Length == 0)
                 continue;
 
-            var details = new List<string>
-            {
-                $"Шифр и наименование направления: {direction}",
-                $"Образовательная программа: {program}",
-                $"Дисциплины: {disciplines}"
-            };
+            var details = new List<string>();
+            if (direction.Length > 0)
+                details.Add($"Шифр и наименование направления: {direction}");
+            if (program.Length > 0)
+                details.Add($"Образовательная программа: {program}");
+            if (disciplines.Length > 0)
+                details.Add($"Дисциплины: {disciplines}");
             if (departments.Length > 0)
                 details.Add($"Кафедры: {departments}");
             if (teachers.Length > 0)
@@ -451,6 +496,67 @@ public static class HistoricalReportAggregateParser
 
         return rows;
     }
+
+    private static float[]? TryGetAppendixColumnStarts(
+        IReadOnlyList<List<(float X, float Y, string Text)>> lines,
+        float firstDataRowY)
+    {
+        var aliases = new[]
+        {
+            new[] { "шифр и наименование направления", "направления" },
+            new[] { "образовательная программа", "образовательные программы", "программы" },
+            new[] { "дисциплины", "дисциплина" },
+            new[] { "кафедры", "кафедра" },
+            new[] { "преподаватели", "преподаватель" }
+        };
+        var headerLines = lines
+            .Where(line => line[0].Y > firstDataRowY)
+            .Select(line => line.OrderBy(chunk => chunk.X).ToArray())
+            .ToList();
+        var starts = aliases.Select(headerAliases =>
+        {
+            var matches = new List<(int ExtraLength, int AliasLength, int ChunkCount, float X)>();
+            foreach (var line in headerLines)
+            {
+                for (var start = 0; start < line.Length; start++)
+                {
+                    var endLimit = Math.Min(line.Length, start + 12);
+                    for (var end = start + 1; end <= endLimit; end++)
+                    {
+                        var text = NormalizeHeaderText(string.Join(
+                            " ",
+                            line[start..end].Select(chunk => chunk.Text)));
+                        foreach (var alias in headerAliases)
+                        {
+                            var normalizedAlias = NormalizeHeaderText(alias);
+                            if (text.Contains(normalizedAlias, StringComparison.Ordinal))
+                                matches.Add((
+                                    text.Length - normalizedAlias.Length,
+                                    normalizedAlias.Length,
+                                    end - start,
+                                    line[start].X));
+                        }
+                    }
+                }
+            }
+
+            return matches.Count == 0
+                ? float.NaN
+                : matches.OrderBy(match => match.ExtraLength)
+                    .ThenByDescending(match => match.AliasLength)
+                    .ThenBy(match => match.ChunkCount)
+                    .ThenBy(match => match.X)
+                    .First().X;
+        }).ToArray();
+
+        return starts.All(float.IsFinite) &&
+               starts.Zip(starts.Skip(1), (left, right) => left < right).All(isAscending => isAscending)
+            ? starts
+            : null;
+    }
+
+    private static string NormalizeHeaderText(string value) =>
+        string.Concat(value.Where(char.IsLetterOrDigit)).ToLowerInvariant();
 
     private static string JoinPositionColumn(
         IEnumerable<(float X, float Y, string Text)> chunks)
@@ -670,8 +776,37 @@ public static class HistoricalReportAggregateParser
 
         using var stream = new MemoryStream();
         using (var appendixPdf = new PdfDocument(new iText.Kernel.Pdf.PdfWriter(stream)))
+        {
             sourcePdf.CopyPagesTo(startPage, endPage - 1, appendixPdf);
+            RemoveLastAppendixNonTableBlocks(appendixPdf);
+        }
         return stream.ToArray();
+    }
+
+    internal static void RemoveLastAppendixNonTableBlocks(PdfDocument pdf)
+    {
+        var page = pdf.GetLastPage();
+        var pageSize = page.GetPageSize();
+        var width = pageSize.GetWidth();
+        var height = pageSize.GetHeight();
+        var canvas = new PdfCanvas(page.NewContentStreamAfter(), page.GetResources(), pdf);
+
+        canvas.SaveState()
+            .SetFillColor(ColorConstants.WHITE)
+            .Rectangle(width * 0.17f, height * 0.38f, width * 0.71f, height * 0.05f)
+            .Rectangle(width * 0.17f, height * 0.315f, width * 0.71f, height * 0.05f)
+            .Rectangle(width * 0.17f, height * 0.155f, width * 0.43f, height * 0.05f)
+            .Rectangle(width * 0.46f, height * 0.045f, width * 0.08f, height * 0.045f)
+            .Fill()
+            .RestoreState();
+
+        canvas.SaveState()
+            .SetStrokeColor(ColorConstants.BLACK)
+            .SetLineWidth(0.5f)
+            .MoveTo(width * 0.055f, height * 0.425f)
+            .LineTo(width * 0.945f, height * 0.425f)
+            .Stroke()
+            .RestoreState();
     }
 
     private static int FindStandaloneAppendixMarker(IReadOnlyList<string> lines, int number, int startIndex)
@@ -688,6 +823,89 @@ public static class HistoricalReportAggregateParser
     internal static void AddPositionExtractedDisciplineNames(
         List<HistoricalReportAssessmentTableDto> tables,
         IReadOnlyList<(string Number, string Group, string Discipline)> positionRows)
+    {
+        var positionIndex = 0;
+        for (var tableIndex = 0; tableIndex < tables.Count; tableIndex++)
+        {
+            var table = tables[tableIndex];
+            var rows = new List<HistoricalReportAssessmentRowDto>(table.Rows.Count);
+            foreach (var row in table.Rows)
+            {
+                var matchIndex = -1;
+                var firstMatchIndex = -1;
+                for (var index = positionIndex; index < positionRows.Count; index++)
+                {
+                    if (positionRows[index].Number == row.Number &&
+                        positionRows[index].Group == row.GroupName)
+                    {
+                        firstMatchIndex = firstMatchIndex < 0 ? index : firstMatchIndex;
+                        if (!string.IsNullOrWhiteSpace(positionRows[index].Discipline))
+                        {
+                            matchIndex = index;
+                            break;
+                        }
+                    }
+                }
+
+                if (matchIndex < 0)
+                    matchIndex = firstMatchIndex;
+                if (string.IsNullOrWhiteSpace(row.DisciplineName) &&
+                    (matchIndex < 0 || string.IsNullOrWhiteSpace(positionRows[matchIndex].Discipline)))
+                {
+                    var unambiguousMatches = positionRows
+                        .Select((position, index) => (position, index))
+                        .Where(item =>
+                            item.position.Number == row.Number &&
+                            item.position.Group == row.GroupName &&
+                            !string.IsNullOrWhiteSpace(item.position.Discipline))
+                        .Take(2)
+                        .ToList();
+                    if (unambiguousMatches.Count == 1)
+                        matchIndex = unambiguousMatches[0].index;
+                }
+                if (matchIndex < 0)
+                {
+                    rows.Add(row);
+                    continue;
+                }
+
+                var positioned = positionRows[matchIndex];
+                positionIndex = Math.Max(positionIndex, matchIndex + 1);
+                rows.Add(string.IsNullOrWhiteSpace(positioned.Discipline)
+                    ? row
+                    : new HistoricalReportAssessmentRowDto
+                    {
+                        Number = row.Number,
+                        GroupName = row.GroupName,
+                        DisciplineName = positioned.Discipline,
+                        FirstResult = row.FirstResult,
+                        SecondResult = row.SecondResult,
+                        RosterCount = row.RosterCount,
+                        PassedCount = row.PassedCount,
+                        NotAdmittedCount = row.NotAdmittedCount,
+                        AbsentCount = row.AbsentCount
+                    });
+            }
+
+            tables[tableIndex] = new HistoricalReportAssessmentTableDto
+            {
+                TableNumber = table.TableNumber,
+                FacultyAbbreviation = table.FacultyAbbreviation,
+                AssessmentType = table.AssessmentType,
+                Rows = rows
+            };
+        }
+    }
+
+    internal static void AddPositionExtractedAssessmentMetrics(
+        List<HistoricalReportAssessmentTableDto> tables,
+        IReadOnlyList<(
+            string Number,
+            string Group,
+            int? RosterCount,
+            int? PassedCount,
+            int? NotAdmittedCount,
+            int? AbsentCount)> positionRows)
     {
         var positionIndex = 0;
         for (var tableIndex = 0; tableIndex < tables.Count; tableIndex++)
@@ -715,20 +933,18 @@ public static class HistoricalReportAggregateParser
 
                 var positioned = positionRows[matchIndex];
                 positionIndex = matchIndex + 1;
-                rows.Add(string.IsNullOrWhiteSpace(positioned.Discipline)
-                    ? row
-                    : new HistoricalReportAssessmentRowDto
-                    {
-                        Number = row.Number,
-                        GroupName = row.GroupName,
-                        DisciplineName = positioned.Discipline,
-                        FirstResult = row.FirstResult,
-                        SecondResult = row.SecondResult,
-                        RosterCount = row.RosterCount,
-                        PassedCount = row.PassedCount,
-                        NotAdmittedCount = row.NotAdmittedCount,
-                        AbsentCount = row.AbsentCount
-                    });
+                rows.Add(new HistoricalReportAssessmentRowDto
+                {
+                    Number = row.Number,
+                    GroupName = row.GroupName,
+                    DisciplineName = row.DisciplineName,
+                    FirstResult = row.FirstResult,
+                    SecondResult = row.SecondResult,
+                    RosterCount = row.RosterCount ?? positioned.RosterCount,
+                    PassedCount = row.PassedCount ?? positioned.PassedCount,
+                    NotAdmittedCount = row.NotAdmittedCount ?? positioned.NotAdmittedCount,
+                    AbsentCount = row.AbsentCount ?? positioned.AbsentCount
+                });
             }
 
             tables[tableIndex] = new HistoricalReportAssessmentTableDto
@@ -736,7 +952,6 @@ public static class HistoricalReportAggregateParser
                 TableNumber = table.TableNumber,
                 FacultyAbbreviation = table.FacultyAbbreviation,
                 AssessmentType = table.AssessmentType,
-                DiscussionParagraphs = table.DiscussionParagraphs,
                 Rows = rows
             };
         }
@@ -746,34 +961,12 @@ public static class HistoricalReportAggregateParser
         IReadOnlyList<(float X, float Y, string Text)> chunks)
     {
         var ordered = chunks.OrderByDescending(chunk => chunk.Y).ThenBy(chunk => chunk.X).ToList();
-        var lines = new List<List<(float X, float Y, string Text)>>();
-        foreach (var chunk in ordered)
-        {
-            var line = lines.LastOrDefault();
-            if (line is null || Math.Abs(line[0].Y - chunk.Y) > 1.2f)
-            {
-                lines.Add([chunk]);
-                continue;
-            }
-            line.Add(chunk);
-        }
-
-        var anchors = new List<(string Number, string Group, float Y)>();
-        foreach (var line in lines)
-        {
-            var number = JoinChunks(line.Where(chunk => chunk.X < 100));
-            if (!CoordinateRowNumber.IsMatch(number))
-                continue;
-            var group = JoinChunks(line.Where(chunk => chunk.X is >= 100 and < 129));
-            if (!Regex.IsMatch(group, @"^\d{3}-\d{3,4}$", RegexOptions.CultureInvariant))
-                continue;
-            anchors.Add((number[..^1], group, line[0].Y));
-        }
+        var anchors = ReadPositionRowAnchors(ordered);
 
         var disciplineChunksByRow = anchors
             .Select(_ => new List<(float X, float Y, string Text)>())
             .ToArray();
-        foreach (var chunk in ordered.Where(chunk => chunk.X is >= 129 and < 290))
+        foreach (var chunk in ordered.Where(chunk => chunk.X is >= 125 and < 265))
         {
             var nearestIndex = -1;
             var nearestDistance = float.MaxValue;
@@ -790,7 +983,7 @@ public static class HistoricalReportAggregateParser
             if (nearestIndex < 0)
                 continue;
 
-            var maximumDistance = 8f;
+            var maximumDistance = 20f;
             if (nearestIndex > 0)
                 maximumDistance = Math.Min(
                     maximumDistance,
@@ -826,6 +1019,79 @@ public static class HistoricalReportAggregateParser
         }
 
         return rows;
+    }
+
+    internal static IReadOnlyList<(
+        string Number,
+        string Group,
+        int? RosterCount,
+        int? PassedCount,
+        int? NotAdmittedCount,
+        int? AbsentCount)> ReadPositionAssessmentMetrics(
+        IReadOnlyList<(float X, float Y, string Text)> chunks)
+    {
+        var ordered = chunks.OrderByDescending(chunk => chunk.Y).ThenBy(chunk => chunk.X).ToList();
+        var anchors = ReadPositionRowAnchors(ordered);
+        var columnRanges = new[]
+        {
+            (Minimum: 360f, Maximum: 410f),
+            (Minimum: 410f, Maximum: 455f),
+            (Minimum: 455f, Maximum: 510f),
+            (Minimum: 510f, Maximum: 570f)
+        };
+
+        return anchors.Select(anchor =>
+        {
+            var values = columnRanges.Select(range =>
+            {
+                var cellText = JoinChunks(ordered.Where(chunk =>
+                    chunk.X >= range.Minimum &&
+                    chunk.X < range.Maximum &&
+                    Math.Abs(chunk.Y - anchor.Y) <= 2f));
+                return int.TryParse(cellText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+                    ? (int?)value
+                    : null;
+            }).ToArray();
+
+            return (
+                anchor.Number,
+                anchor.Group,
+                values[0],
+                values[1],
+                values[2],
+                values[3]);
+        }).ToList();
+    }
+
+    private static List<(string Number, string Group, float Y)> ReadPositionRowAnchors(
+        IReadOnlyList<(float X, float Y, string Text)> orderedChunks)
+    {
+        var lines = new List<List<(float X, float Y, string Text)>>();
+        foreach (var chunk in orderedChunks)
+        {
+            var line = lines.LastOrDefault();
+            if (line is null || Math.Abs(line[0].Y - chunk.Y) > 1.2f)
+                lines.Add([chunk]);
+            else
+                line.Add(chunk);
+        }
+
+        var anchors = new List<(string Number, string Group, float Y)>();
+        foreach (var line in lines)
+        {
+            var rowIdentifier = JoinChunks(line.Where(chunk => chunk.X < 129));
+            var rowMatch = Regex.Match(
+                rowIdentifier,
+                @"^(?<number>\d{1,2}\.\d+)\.\s*(?<group>\d{3}-\d{3,4})(?!\d)",
+                RegexOptions.CultureInvariant);
+            if (rowMatch.Success)
+                anchors.Add((
+                    rowMatch.Groups["number"].Value,
+                    rowMatch.Groups["group"].Value,
+                    line[0].Y));
+        }
+
+        return anchors;
     }
 
     private static string JoinChunks(IEnumerable<(float X, float Y, string Text)> chunks) =>

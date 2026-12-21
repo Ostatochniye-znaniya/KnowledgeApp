@@ -80,6 +80,13 @@ public static class DevelopmentAssessmentDataSeeder
 
                 for (var programIndex = 1; programIndex <= LargeDemoProgramCount; programIndex++)
                 {
+                    var department = programIndex == 1
+                        ? demo.Department
+                        : await GetOrCreateDemoDepartmentAsync(
+                            context,
+                            $"{DemoFacultyName} {programIndex:D2}",
+                            $"{DemoDepartmentName} {programIndex:D2}",
+                            cancellationToken);
                     var programCode = programIndex == 1
                         ? DemoProgramCode
                         : $"{DemoProgramCode}-{programIndex:D2}";
@@ -88,10 +95,17 @@ public static class DevelopmentAssessmentDataSeeder
                         : $"Демонстрационная образовательная программа {programIndex:D2}";
                     var program = await GetOrCreateStudyProgramAsync(
                         context,
-                        demo.Department.Id,
+                        department.Id,
                         programCode,
                         programName,
                         cancellationToken);
+                    if (programIndex > 1)
+                        await MoveLegacyDemoDisciplinesAsync(
+                            context,
+                            demo.Department.Id,
+                            department.Id,
+                            programIndex,
+                            cancellationToken);
 
                     for (var groupIndex = 1; groupIndex <= LargeDemoGroupsPerProgram; groupIndex++)
                     {
@@ -102,11 +116,21 @@ public static class DevelopmentAssessmentDataSeeder
                             GetDemoGroupNumber(programIndex, groupIndex),
                             groupNumber,
                             cancellationToken);
-                        var students = CreateDemoStudents(groupNumber, LargeDemoStudentsPerGroup, isExam: true);
+                        var missingResultsEvery = (programIndex % 3) switch
+                        {
+                            1 => 5,
+                            2 => 10,
+                            _ => int.MaxValue
+                        };
+                        var students = CreateDemoStudents(
+                            groupNumber,
+                            LargeDemoStudentsPerGroup,
+                            isExam: true,
+                            missingTestingResultEvery: missingResultsEvery);
                         await SeedTestingAsync(
                             context,
                             program.Id,
-                            demo.Department.Id,
+                            department.Id,
                             demo.Semester.Id,
                             GetDemoDisciplineName(programIndex, groupIndex, isExam: true),
                             groupNumber,
@@ -115,11 +139,15 @@ public static class DevelopmentAssessmentDataSeeder
                         await SeedTestingAsync(
                             context,
                             program.Id,
-                            demo.Department.Id,
+                            department.Id,
                             demo.Semester.Id,
                             GetDemoDisciplineName(programIndex, groupIndex, isExam: false),
                             groupNumber,
-                            CreateDemoStudents(groupNumber, LargeDemoStudentsPerGroup, isExam: false),
+                            CreateDemoStudents(
+                                groupNumber,
+                                LargeDemoStudentsPerGroup,
+                                isExam: false,
+                                missingTestingResultEvery: missingResultsEvery),
                             cancellationToken);
                     }
                 }
@@ -127,10 +155,11 @@ public static class DevelopmentAssessmentDataSeeder
             cancellationToken);
     }
 
-    private static IReadOnlyList<(string StudentName, string InterimGrade, string TestingResult)> CreateDemoStudents(
+    private static IReadOnlyList<(string StudentName, string InterimGrade, string? TestingResult)> CreateDemoStudents(
         string groupLabel,
         int count,
-        bool isExam) =>
+        bool isExam,
+        int missingTestingResultEvery = int.MaxValue) =>
         Enumerable.Range(1, count)
             .Select(index =>
             {
@@ -150,7 +179,7 @@ public static class DevelopmentAssessmentDataSeeder
                 return (
                     StudentName: $"Демо {groupLabel} {index:D4}",
                     InterimGrade: interimGrade,
-                    TestingResult: testingResult);
+                    TestingResult: index % missingTestingResultEvery == 0 ? null : testingResult);
             })
             .ToList();
 
@@ -176,26 +205,40 @@ public static class DevelopmentAssessmentDataSeeder
             await context.SaveChangesAsync(cancellationToken);
         }
 
+        var department = await GetOrCreateDemoDepartmentAsync(
+            context,
+            DemoFacultyName,
+            DemoDepartmentName,
+            cancellationToken);
+        return (semester, department);
+    }
+
+    private static async Task<Department> GetOrCreateDemoDepartmentAsync(
+        KnowledgeTestDbContext context,
+        string facultyName,
+        string departmentName,
+        CancellationToken cancellationToken)
+    {
         var faculty = await context.Faculties
-            .FirstOrDefaultAsync(item => item.FacultyName == DemoFacultyName, cancellationToken);
+            .FirstOrDefaultAsync(item => item.FacultyName == facultyName, cancellationToken);
         if (faculty is null)
         {
-            faculty = new Faculty { FacultyName = DemoFacultyName };
+            faculty = new Faculty { FacultyName = facultyName };
             context.Faculties.Add(faculty);
             await context.SaveChangesAsync(cancellationToken);
         }
 
         var department = await context.Departments
             .FirstOrDefaultAsync(item =>
-                item.Name == DemoDepartmentName && item.FacultyId == faculty.Id, cancellationToken);
+                item.Name == departmentName && item.FacultyId == faculty.Id, cancellationToken);
         if (department is null)
         {
-            department = new Department { Name = DemoDepartmentName, FacultyId = faculty.Id };
+            department = new Department { Name = departmentName, FacultyId = faculty.Id };
             context.Departments.Add(department);
             await context.SaveChangesAsync(cancellationToken);
         }
 
-        return (semester, department);
+        return department;
     }
 
     private static async Task<StudyProgram> GetOrCreateStudyProgramAsync(
@@ -207,10 +250,19 @@ public static class DevelopmentAssessmentDataSeeder
     {
         var program = await context.StudyPrograms
             .FirstOrDefaultAsync(item =>
-                item.CypherOfTheDirection == programCode && item.DepartmentId == departmentId,
+                item.CypherOfTheDirection == programCode &&
+                item.Name.StartsWith("Демонстрационная образовательная программа"),
                 cancellationToken);
         if (program is not null)
+        {
+            if (program.DepartmentId != departmentId)
+            {
+                program.DepartmentId = departmentId;
+                program.Name = programName;
+                await context.SaveChangesAsync(cancellationToken);
+            }
             return program;
+        }
 
         program = new StudyProgram
         {
@@ -221,6 +273,27 @@ public static class DevelopmentAssessmentDataSeeder
         context.StudyPrograms.Add(program);
         await context.SaveChangesAsync(cancellationToken);
         return program;
+    }
+
+    private static async Task MoveLegacyDemoDisciplinesAsync(
+        KnowledgeTestDbContext context,
+        int previousDepartmentId,
+        int targetDepartmentId,
+        int programIndex,
+        CancellationToken cancellationToken)
+    {
+        var disciplinePrefix = $"Демо дисциплина {programIndex:D2}-";
+        var disciplines = await context.Disciplines
+            .Where(item =>
+                item.DepartmentId == previousDepartmentId &&
+                item.Name.StartsWith(disciplinePrefix))
+            .ToListAsync(cancellationToken);
+        if (disciplines.Count == 0)
+            return;
+
+        foreach (var discipline in disciplines)
+            discipline.DepartmentId = targetDepartmentId;
+        await context.SaveChangesAsync(cancellationToken);
     }
 
     private static string GetDemoGroupNumber(int programIndex, int groupIndex) =>
@@ -276,7 +349,7 @@ public static class DevelopmentAssessmentDataSeeder
         int semesterId,
         string disciplineName,
         string groupNumber,
-        IReadOnlyList<(string StudentName, string InterimGrade, string TestingResult)> students,
+        IReadOnlyList<(string StudentName, string InterimGrade, string? TestingResult)> students,
         CancellationToken cancellationToken)
     {
         var discipline = await context.Disciplines
@@ -356,15 +429,25 @@ public static class DevelopmentAssessmentDataSeeder
             StudentName = result.StudentName,
             AssessmentValue = result.InterimGrade
         }));
-        context.TestingStudentResults.AddRange(students.Select((student, index) => new TestingStudentResult
+        var testingResults = new List<TestingStudentResult>();
+        for (var index = 0; index < students.Count; index++)
         {
-            TestingId = testing.Id,
-            StudentNumber = index + 1,
-            StudentName = student.StudentName,
-            ResultValue = student.TestingResult,
-            SourceSystem = DemoSourceSystem,
-            RetrievedAt = DateTime.UtcNow
-        }));
+            var student = students[index];
+            var testingResult = student.TestingResult;
+            if (string.IsNullOrWhiteSpace(testingResult))
+                continue;
+
+            testingResults.Add(new TestingStudentResult
+            {
+                TestingId = testing.Id,
+                StudentNumber = index + 1,
+                StudentName = student.StudentName,
+                ResultValue = testingResult,
+                SourceSystem = DemoSourceSystem,
+                RetrievedAt = DateTime.UtcNow
+            });
+        }
+        context.TestingStudentResults.AddRange(testingResults);
 
         await context.SaveChangesAsync(cancellationToken);
     }

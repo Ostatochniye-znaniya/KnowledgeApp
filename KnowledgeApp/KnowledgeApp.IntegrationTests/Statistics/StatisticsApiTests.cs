@@ -40,6 +40,44 @@ public class StatisticsApiTests : IntegrationTestBase
     {
         await using (var db = Factory.CreateDbContext())
         {
+            const int secondGroupId = 2;
+            const int selectedDecisionId = 1;
+            const int secondSelectedDecisionId = 2;
+            const int unselectedDecisionId = 3;
+            db.StudyGroups.Add(new StudyGroup
+            {
+                Id = secondGroupId,
+                GroupNumber = "221-322",
+                StudyProgramId = TestSeed.WebProgramId
+            });
+            db.GroupParticipationDecisions.AddRange(
+                new GroupParticipationDecision
+                {
+                    Id = selectedDecisionId,
+                    StudyProgramId = TestSeed.WebProgramId,
+                    SemesterId = TestSeed.CurrentSemesterId,
+                    Course = 1,
+                    SelectedGroupId = TestSeed.WebGroupId,
+                    DecidedAt = DateTime.UtcNow
+                },
+                new GroupParticipationDecision
+                {
+                    Id = secondSelectedDecisionId,
+                    StudyProgramId = TestSeed.WebProgramId,
+                    SemesterId = TestSeed.CurrentSemesterId,
+                    Course = 2,
+                    SelectedGroupId = secondGroupId,
+                    DecidedAt = DateTime.UtcNow
+                },
+                new GroupParticipationDecision
+                {
+                    Id = unselectedDecisionId,
+                    StudyProgramId = TestSeed.WebProgramId,
+                    SemesterId = TestSeed.CurrentSemesterId,
+                    Course = 3,
+                    RecommendedGroupId = secondGroupId,
+                    DecidedAt = DateTime.UtcNow
+                });
             var signedReport = new Report
             {
                 FilePath = "test-reports/signed.pdf",
@@ -55,13 +93,26 @@ public class StatisticsApiTests : IntegrationTestBase
                 {
                     GroupId = TestSeed.WebGroupId,
                     SemesterId = TestSeed.CurrentSemesterId,
+                    GroupParticipationDecisionId = selectedDecisionId,
                     Report = signedReport
                 },
                 new Testing
                 {
                     GroupId = TestSeed.WebGroupId,
                     SemesterId = TestSeed.CurrentSemesterId,
+                    GroupParticipationDecisionId = selectedDecisionId,
                     Report = submittedReport
+                },
+                new Testing
+                {
+                    GroupId = secondGroupId,
+                    SemesterId = TestSeed.CurrentSemesterId,
+                    GroupParticipationDecisionId = unselectedDecisionId,
+                    Report = new Report
+                    {
+                        FilePath = "test-reports/not-selected.pdf",
+                        Status = DocumentStatus.Pending
+                    }
                 });
             await db.SaveChangesAsync();
         }
@@ -72,7 +123,8 @@ public class StatisticsApiTests : IntegrationTestBase
 
         var progress = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(TestSeed.CurrentSemesterId, progress.GetProperty("semesterId").GetInt32());
-        Assert.Equal(8, progress.GetProperty("expectedReports").GetInt32());
+        Assert.Equal(2, progress.GetProperty("selectedGroupCount").GetInt32());
+        Assert.Equal(4, progress.GetProperty("expectedReports").GetInt32());
         Assert.Equal(2, progress.GetProperty("submittedReports").GetInt32());
         Assert.Equal(1, progress.GetProperty("signedReports").GetInt32());
     }
