@@ -39,8 +39,8 @@ public static class DocumentStatusInfo
 
         return status switch
         {
-            DocumentStatus.Pending => "Ожидает подписи",
-            DocumentStatus.Signed => "Подписан",
+            DocumentStatus.Pending => "Ожидает одобрения",
+            DocumentStatus.Signed => "Одобрен",
             DocumentStatus.Rejected => "Отклонён",
             _ => status.ToString()
         };
