@@ -17,10 +17,6 @@ public sealed class HistoricalReportAggregateDto
     public int TotalSpecialistProgramCount { get; init; }
     public int TotalMasterProgramCount { get; init; }
     public IReadOnlyList<string> IntroductionParagraphs { get; init; } = [];
-    public IReadOnlyList<string> SummaryAfterTable1Paragraphs { get; init; } = [];
-    public IReadOnlyList<string> SummaryAfterTable2Paragraphs { get; init; } = [];
-    public IReadOnlyList<string> SummaryAfterTable3Paragraphs { get; init; } = [];
-    public IReadOnlyList<string> ConclusionParagraphs { get; init; } = [];
     public byte[]? OriginalOrderAppendixPdf { get; init; }
     public IReadOnlyList<HistoricalReportAbbreviationDto> Abbreviations { get; init; } = [];
     public IReadOnlyList<HistoricalReportFacultyDto> Faculties { get; init; } = [];
@@ -38,7 +34,6 @@ public sealed class HistoricalReportFacultyDto
 {
     public string Abbreviation { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
-    public IReadOnlyList<string> OverviewParagraphs { get; init; } = [];
     public int RosterCount { get; init; }
     public string ParticipationPercent { get; init; } = string.Empty;
     public string NotAdmittedPercent { get; init; } = string.Empty;
@@ -58,7 +53,6 @@ public sealed class HistoricalReportAssessmentTableDto
     public int TableNumber { get; init; }
     public string FacultyAbbreviation { get; init; } = string.Empty;
     public string AssessmentType { get; init; } = string.Empty;
-    public IReadOnlyList<string> DiscussionParagraphs { get; init; } = [];
     public IReadOnlyList<HistoricalReportAssessmentRowDto> Rows { get; init; } = [];
 }
 

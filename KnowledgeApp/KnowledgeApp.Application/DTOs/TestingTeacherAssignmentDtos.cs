@@ -57,3 +57,28 @@ public sealed record DepartmentTestingDto(
     TimeOnly? ScheduledTime,
     int? ScheduledPair,
     IReadOnlyList<TestingTeacherAssignmentDto> Teachers);
+
+/// <summary>Занятая пара: дата, номер пары сетки тестирований и чем она занята (занятия, другие проверки).</summary>
+public sealed record BusySlotDto(DateOnly Date, int PairNumber, IReadOnlyList<string> Reasons);
+
+/// <summary>
+/// Занятость преподавателя в периоде тестирования. ScheduleLoaded = false — расписание из личного кабинета
+/// получить не удалось (причина в ScheduleError), в Busy тогда только проверки из нашей системы.
+/// </summary>
+public sealed record TeacherBusyScheduleDto(
+    int TeacherId,
+    string? TeacherName,
+    bool ScheduleLoaded,
+    string? ScheduleError,
+    IReadOnlyList<BusySlotDto> Busy);
+
+/// <summary>
+/// Данные календаря выбора даты и пары: период 2-го этапа приказа (null — приказа нет), занятость
+/// каждого преподавателя и пары, в которые у группы уже стоят другие проверки.
+/// </summary>
+public sealed record TestingAvailabilityDto(
+    DateOnly? PeriodStart,
+    DateOnly? PeriodEnd,
+    string? OrderNumber,
+    IReadOnlyList<TeacherBusyScheduleDto> Teachers,
+    IReadOnlyList<BusySlotDto> GroupBusy);

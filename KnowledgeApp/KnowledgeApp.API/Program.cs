@@ -2,6 +2,7 @@ using KnowledgeApp.Application.Services;
 using KnowledgeApp.Application.Interfaces;
 using KnowledgeApp.Application.DTOs.MockAuth;
 using KnowledgeApp.Application.Services.MockAuth;
+using KnowledgeApp.Application.Services.UniversitySchedule;
 using KnowledgeApp.API.Seeding;
 using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Repositories;
@@ -143,6 +144,27 @@ else
     services.Configure<AdminStudentDirectoryOptions>(
         builder.Configuration.GetSection("AdminStudentDirectory"));
     services.AddHttpClient<IStudentDirectoryClient, AdminStudentDirectoryClient>(client =>
+        client.Timeout = Timeout.InfiniteTimeSpan);
+}
+// Расписание преподавателей из личного кабинета (через Admin API) для календаря тестирований
+services.AddMemoryCache();
+services.AddScoped<TestingAvailabilityService>();
+var useDevelopmentUniversitySchedule =
+    builder.Configuration.GetValue<bool>("DevelopmentUniversitySchedule:Enabled");
+if (useDevelopmentUniversitySchedule && !builder.Environment.IsDevelopment())
+{
+    throw new InvalidOperationException(
+        "DevelopmentUniversitySchedule можно включить только в окружении Development.");
+}
+
+if (useDevelopmentUniversitySchedule)
+{
+    services.AddScoped<IUniversityScheduleClient, DevelopmentUniversityScheduleClient>();
+}
+else
+{
+    services.Configure<AdminUniversityScheduleOptions>(builder.Configuration.GetSection("UniversitySchedule"));
+    services.AddHttpClient<IUniversityScheduleClient, AdminUniversityScheduleClient>(client =>
         client.Timeout = Timeout.InfiniteTimeSpan);
 }
 services.AddEndpointsApiExplorer();
