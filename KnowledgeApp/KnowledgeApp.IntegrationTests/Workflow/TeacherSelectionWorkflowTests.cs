@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using KnowledgeApp.Application.Interfaces;
+using KnowledgeApp.Application.Services.UniversitySchedule;
 using KnowledgeApp.Infrastructure.Entities;
 using KnowledgeApp.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -13,8 +14,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace KnowledgeApp.IntegrationTests.Workflow;
 
 /// <summary>
-/// Сквозной сценарий выбора преподавателей: кафедра назначает преподавателя и период,
-/// преподаватель выбирает пару, место проведения и согласует или отклоняет время.
+/// Сквозной сценарий выбора преподавателей: кафедра назначает преподавателя (период — 2-й этап
+/// выданного приказа ЛПР на семестр), преподаватель выбирает пару, место проведения и согласует
+/// или отклоняет время.
 /// Текущего пользователя сервисы берут из ICurrentUserProvider (не из MOCK-авторизации),
 /// поэтому в тестах он подменяется и переключается между заведующим и преподавателем.
 /// </summary>
@@ -26,12 +28,14 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
     private const int ExternalTestingId = 2;
     private const int SecondOwnTestingId = 3;
     private const int ExternalTeacherId = 10;
+    private const int OrderId = 70;
 
     private static readonly DateOnly PeriodStart = new(2026, 11, 23);
     private static readonly DateOnly PeriodEnd = new(2026, 12, 12);
     private static readonly DateOnly TestingDate = new(2026, 11, 24);
 
     private readonly SwitchableCurrentUser _currentUser = new();
+    private readonly StubScheduleClient _schedule = new();
     private readonly HttpClient _client;
 
     public TeacherSelectionWorkflowTests(KnowledgeAppFactory factory) : base(factory)
@@ -41,6 +45,8 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
             {
                 services.RemoveAll<ICurrentUserProvider>();
                 services.AddSingleton<ICurrentUserProvider>(_currentUser);
+                services.RemoveAll<IUniversityScheduleClient>();
+                services.AddSingleton<IUniversityScheduleClient>(_schedule);
             }))
             .CreateClient(new WebApplicationFactoryClientOptions
             {
@@ -76,6 +82,19 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
             new Testing { Id = OwnTestingId, GroupId = TestSeed.WebGroupId, DisciplineId = OwnDisciplineId, SemesterId = TestSeed.CurrentSemesterId },
             new Testing { Id = ExternalTestingId, GroupId = TestSeed.WebGroupId, DisciplineId = ExternalDisciplineId, SemesterId = TestSeed.CurrentSemesterId },
             new Testing { Id = SecondOwnTestingId, GroupId = TestSeed.WebGroupId, DisciplineId = OwnDisciplineId, SemesterId = TestSeed.CurrentSemesterId });
+        // Выданный приказ на семестр: 2-й этап — период выбора времени. Общий период шире,
+        // чтобы проверить, что берётся именно этап тестирования.
+        db.Orders.Add(new Order
+        {
+            Id = OrderId, Number = "12-ОД", Name = "Приказ ПОЗ", Status = "issued",
+            SemesterId = TestSeed.CurrentSemesterId, OrderDate = PeriodStart.AddDays(-30),
+            EducationControlDepartmentHead = "Иванов И. И.", EducationalMethodicalCenterHead = "Петров П. П.",
+            InspectionSummaryDeadline = PeriodEnd.AddDays(20), SurveySummaryDeadline = PeriodEnd.AddDays(20),
+            ElectronicReportDeadline = PeriodEnd.AddDays(10),
+            TestingStartDate = PeriodStart.AddDays(-20), TestingEndDate = PeriodEnd.AddDays(25),
+            TestingStageStartDate = PeriodStart, TestingStageEndDate = PeriodEnd,
+            FileKey = "orders/test.pdf", FileSize = 1, CreatedAt = DateTime.UtcNow
+        });
         await db.SaveChangesAsync();
     }
 
@@ -88,21 +107,24 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
     [Fact]
     public async Task OwnDiscipline_AssignChooseTimeAndApprove()
     {
-        // 1. Заведующий кафедрой группы назначает преподавателя и период
+        // 1. Заведующий кафедрой группы назначает преподавателя; период — из приказа
         ActAsHeadOf(TestSeed.IiitDepartmentId);
         var assignments = await Ok(await AssignTeachers(OwnTestingId, TestSeed.TeacherUserId));
+        Assert.Equal("2026-11-23", assignments.GetProperty("periodStart").GetString());
+        Assert.Equal("2026-12-12", assignments.GetProperty("periodEnd").GetString());
         var teacher = Assert.Single(assignments.GetProperty("teachers").EnumerateArray());
         Assert.Equal(TestSeed.TeacherUserId, teacher.GetProperty("teacherId").GetInt32());
         Assert.Equal("pending", teacher.GetProperty("status").GetString());
-        // При первом назначении период меняется с пустого на заданный, поэтому сейчас приходит
-        // уведомление testing_period_updated, а не testing_assigned
         Assert.Equal(1, await CountNotifications(n => n.RecipientUserId == TestSeed.TeacherUserId &&
-                                                      n.TestingId == OwnTestingId));
+                                                      n.TestingId == OwnTestingId &&
+                                                      n.Type == "testing_assigned"));
 
-        // 2. Преподаватель видит назначение
+        // 2. Преподаватель видит назначение и период из приказа
         ActAsTeacher(TestSeed.TeacherUserId);
         var testings = await Ok(await _client.GetAsync("TeacherWorkflow/GetTestings"));
-        Assert.Contains(testings.EnumerateArray(), t => t.GetProperty("testingId").GetInt32() == OwnTestingId);
+        var own = testings.EnumerateArray().Single(t => t.GetProperty("testingId").GetInt32() == OwnTestingId);
+        Assert.Equal("2026-11-23", own.GetProperty("selectionPeriodStart").GetString());
+        Assert.Equal("2026-12-12", own.GetProperty("selectionPeriodEnd").GetString());
 
         // 3. Согласовать без выбранного времени нельзя
         Assert.Equal(HttpStatusCode.BadRequest, (await Approve(OwnTestingId)).StatusCode);
@@ -286,6 +308,129 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
         Assert.False(await db.TestingTeacherApprovals.AnyAsync());
     }
 
+    [Fact]
+    public async Task Period_ComesFromIssuedOrderOnly()
+    {
+        // Черновик приказа период не задаёт: назначать нельзя, страница кафедры показывает пустой период
+        await using (var db = Factory.CreateDbContext())
+        {
+            var order = await db.Orders.SingleAsync(o => o.Id == OrderId);
+            order.Status = "draft";
+            await db.SaveChangesAsync();
+        }
+        ActAsHeadOf(TestSeed.IiitDepartmentId);
+        using var withoutOrder = await AssignTeachers(OwnTestingId, TestSeed.TeacherUserId);
+        Assert.Equal(HttpStatusCode.BadRequest, withoutOrder.StatusCode);
+        Assert.Contains("приказа", await withoutOrder.Content.ReadAsStringAsync());
+        var rows = await Ok(await _client.GetAsync("Testing/department-testings"));
+        Assert.All(rows.EnumerateArray(), r => Assert.Equal(JsonValueKind.Null, r.GetProperty("periodStart").ValueKind));
+
+        // Приказ выдан — период на странице кафедры и в назначении равен 2-му этапу
+        await using (var db = Factory.CreateDbContext())
+        {
+            var order = await db.Orders.SingleAsync(o => o.Id == OrderId);
+            order.Status = "issued";
+            await db.SaveChangesAsync();
+        }
+        rows = await Ok(await _client.GetAsync("Testing/department-testings"));
+        var row = rows.EnumerateArray().Single(r => r.GetProperty("testingId").GetInt32() == OwnTestingId);
+        Assert.Equal("2026-11-23", row.GetProperty("periodStart").GetString());
+        Assert.Equal("2026-12-12", row.GetProperty("periodEnd").GetString());
+        await Ok(await AssignTeachers(OwnTestingId, TestSeed.TeacherUserId));
+
+        // Сроки этапов у преподавателя — из того же приказа
+        ActAsTeacher(TestSeed.TeacherUserId);
+        var deadlines = await Ok(await _client.GetAsync("TeacherWorkflow/GetStageDeadlines"));
+        Assert.Equal(OrderId, deadlines.GetProperty("orderId").GetInt32());
+        Assert.Equal("2026-11-23", deadlines.GetProperty("testingStartDate").GetString());
+    }
+
+    [Fact]
+    public async Task NewOrder_MovesPeriod_AndResetsTimeOutsideIt()
+    {
+        ActAsHeadOf(TestSeed.IiitDepartmentId);
+        await Ok(await AssignTeachers(OwnTestingId, TestSeed.TeacherUserId));
+        await Ok(await AssignTeachers(SecondOwnTestingId, TestSeed.TeacherUserId));
+        ActAsTeacher(TestSeed.TeacherUserId);
+        await Ok(await ChooseTime(OwnTestingId, TestingDate, pairNumber: 2));
+
+        // ЛПР выдаёт новый приказ со сдвинутым 2-м этапом: преподаватель выбирает уже в новом периоде
+        await using (var db = Factory.CreateDbContext())
+        {
+            var order = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == OrderId);
+            order.Id = OrderId + 1;
+            order.Number = "13-ОД";
+            order.OrderDate = order.OrderDate.AddDays(1);
+            order.TestingStageStartDate = new DateOnly(2026, 12, 1);
+            db.Orders.Add(order);
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, (await ChooseTime(SecondOwnTestingId, TestingDate, 3)).StatusCode);
+        await Ok(await ChooseTime(SecondOwnTestingId, new DateOnly(2026, 12, 1), 3));
+
+        // Сохранение кафедрой сбрасывает время, не попадающее в новый период, и уведомляет преподавателя
+        ActAsHeadOf(TestSeed.IiitDepartmentId);
+        var saved = await Ok(await AssignTeachers(OwnTestingId, TestSeed.TeacherUserId));
+        Assert.Equal("2026-12-01", saved.GetProperty("periodStart").GetString());
+        Assert.Equal(JsonValueKind.Null, saved.GetProperty("scheduledDate").ValueKind);
+        Assert.Equal(1, await CountNotifications(n => n.Type == "testing_period_updated"));
+    }
+
+    [Fact]
+    public async Task Availability_CombinesUniversityScheduleAndSystemTestings()
+    {
+        // Вторник 24.11 3-я пара по расписанию ЛК (12:20–13:50) — пересекается с 3-й парой сетки (12:40–14:10);
+        // модульная дисциплина по средам только с 02.12
+        _schedule.Lessons["Тестовый Преподаватель Петрович"] =
+        [
+            new(DayOfWeek.Tuesday, new TimeOnly(12, 20), new TimeOnly(13, 50), "Основы программирования (Лаб. работа)",
+                "261-362", "Пр ВЦ 4 (1420)", "09 Ноя - 03 Янв"),
+            new(DayOfWeek.Wednesday, new TimeOnly(9, 0), new TimeOnly(10, 30), "Модуль (Лекция)", null, null, "02 Дек - 16 Дек")
+        ];
+        await using (var db = Factory.CreateDbContext())
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == TestSeed.TeacherUserId);
+            user.Name = "Тестовый Преподаватель Петрович";
+            await db.SaveChangesAsync();
+        }
+
+        ActAsHeadOf(TestSeed.IiitDepartmentId);
+        await Ok(await AssignTeachers(OwnTestingId, TestSeed.TeacherUserId));
+        await Ok(await AssignTeachers(SecondOwnTestingId, TestSeed.TeacherUserId));
+        ActAsTeacher(TestSeed.TeacherUserId);
+        await Ok(await ChooseTime(OwnTestingId, new DateOnly(2026, 11, 26), pairNumber: 5));
+
+        ActAsHeadOf(TestSeed.IiitDepartmentId);
+        var availability = await Ok(await _client.GetAsync(
+            $"Testing/{SecondOwnTestingId}/availability?teacherIds={TestSeed.TeacherUserId}"));
+        Assert.Equal("2026-11-23", availability.GetProperty("periodStart").GetString());
+        Assert.Equal("12-ОД", availability.GetProperty("orderNumber").GetString());
+        var teacher = Assert.Single(availability.GetProperty("teachers").EnumerateArray());
+        Assert.True(teacher.GetProperty("scheduleLoaded").GetBoolean());
+        var busy = teacher.GetProperty("busy").EnumerateArray()
+            .Select(b => (b.GetProperty("date").GetString(), b.GetProperty("pairNumber").GetInt32()))
+            .ToHashSet();
+        Assert.Contains(("2026-11-24", 3), busy);
+        Assert.Contains(("2026-12-08", 3), busy);
+        Assert.DoesNotContain(("2026-11-24", 2), busy);
+        Assert.Contains(("2026-12-02", 1), busy);
+        Assert.DoesNotContain(("2026-11-25", 1), busy);
+        // Проверка, уже стоящая у преподавателя и группы
+        Assert.Contains(("2026-11-26", 5), busy);
+        Assert.Contains(availability.GetProperty("groupBusy").EnumerateArray(),
+            b => b.GetProperty("date").GetString() == "2026-11-26" && b.GetProperty("pairNumber").GetInt32() == 5);
+
+        // Преподаватель не дисциплины — 400; расписание недоступно — календарь работает с причиной
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await _client.GetAsync($"Testing/{SecondOwnTestingId}/availability?teacherIds={ExternalTeacherId}")).StatusCode);
+        _schedule.Fail = true;
+        ActAsTeacher(TestSeed.TeacherUserId);
+        var failed = await Ok(await _client.GetAsync($"TeacherWorkflow/GetTestingAvailability/{SecondOwnTestingId}/availability"));
+        var failedTeacher = Assert.Single(failed.GetProperty("teachers").EnumerateArray());
+        Assert.False(failedTeacher.GetProperty("scheduleLoaded").GetBoolean());
+        Assert.Equal("ЛК недоступен", failedTeacher.GetProperty("scheduleError").GetString());
+    }
+
     private void ActAsHeadOf(int departmentId)
     {
         _currentUser.UserId = TestSeed.HodUserId;
@@ -299,16 +444,11 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
     }
 
     private Task<HttpResponseMessage> AssignTeachers(int testingId, params int[] teacherIds) =>
-        _client.PutAsJsonAsync($"Testing/{testingId}/teacher-assignments",
-            new { periodStart = PeriodStart, periodEnd = PeriodEnd, teacherIds });
+        _client.PutAsJsonAsync($"Testing/{testingId}/teacher-assignments", new { teacherIds });
 
     private Task<HttpResponseMessage> AssignWithRecommendation(DateOnly? recommendedDate, int? recommendedPair) =>
         _client.PutAsJsonAsync($"Testing/{OwnTestingId}/teacher-assignments",
-            new
-            {
-                periodStart = PeriodStart, periodEnd = PeriodEnd,
-                teacherIds = new[] { TestSeed.TeacherUserId }, recommendedDate, recommendedPair
-            });
+            new { teacherIds = new[] { TestSeed.TeacherUserId }, recommendedDate, recommendedPair });
 
     private Task<HttpResponseMessage> ChooseTime(int testingId, DateOnly date, int pairNumber) =>
         _client.PutAsJsonAsync($"TeacherWorkflow/ChooseTestingTime/{testingId}/choose-time",
@@ -334,6 +474,18 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {body}");
             return body.Length == 0 ? default : JsonDocument.Parse(body).RootElement.Clone();
         }
+    }
+
+    private sealed class StubScheduleClient : IUniversityScheduleClient
+    {
+        public Dictionary<string, IReadOnlyList<UniversityLesson>> Lessons { get; } = new();
+
+        public bool Fail { get; set; }
+
+        public Task<IReadOnlyList<UniversityLesson>> GetTeacherLessonsAsync(string fullName, CancellationToken cancellationToken) =>
+            Fail
+                ? throw new KnowledgeApp.Application.Exceptions.UniversityScheduleException("ЛК недоступен")
+                : Task.FromResult(Lessons.GetValueOrDefault(fullName) ?? (IReadOnlyList<UniversityLesson>)[]);
     }
 
     private sealed class SwitchableCurrentUser : ICurrentUserProvider

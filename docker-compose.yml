@@ -81,6 +81,8 @@ services:
       AdminStudentDirectory__StudentsPath: "${ADMIN_STUDENT_DIRECTORY_STUDENTS_PATH:-/api/v1/mplk/students}"
       AdminStudentDirectory__UserId: "${ADMIN_STUDENT_DIRECTORY_USER_ID:-}"
       AdminStudentDirectory__AdminToken: "${ADMIN_STUDENT_DIRECTORY_ADMIN_TOKEN:-}"
+      UniversitySchedule__BaseUrl: "${UNIVERSITY_SCHEDULE_BASE_URL:-https://admin.pd.dezzzmond.online}"
+      UniversitySchedule__ProxyPath: "${UNIVERSITY_SCHEDULE_PROXY_PATH:-/api/proxy}"
     restart: always
     networks:
       - app-network
