@@ -25,8 +25,7 @@ public sealed class LprOperationAccess(
             access = header.Parameter;
         if (string.IsNullOrWhiteSpace(access)) return false;
 
-        var baseUrl = Environment.GetEnvironmentVariable("ADMIN_API_BASE_URL")
-            ?? config["Auth:AdminApiBaseUrl"] ?? "https://admin.kd.mospolytech.ru";
+        var baseUrl = AdminApiAuthSettings.BaseUrl(config);
         using var client = clients.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(15);
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl.TrimEnd('/')}/api/v1/users/me");
