@@ -346,6 +346,29 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task StageDeadlines_UsesProjectFromCurrentSemester()
+    {
+        await using (var db = Factory.CreateDbContext())
+        {
+            var current = await db.Orders.SingleAsync(o => o.Id == OrderId);
+            var archived = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == OrderId);
+            archived.Id = OrderId + 1;
+            archived.SemesterId = 3;
+            archived.CreatedAt = current.CreatedAt.AddDays(1);
+            current.Status = "project";
+            current.Number = null;
+            current.OrderDate = null;
+            db.Orders.Add(archived);
+            await db.SaveChangesAsync();
+        }
+
+        ActAsTeacher(TestSeed.TeacherUserId);
+        var deadlines = await Ok(await _client.GetAsync("TeacherWorkflow/GetStageDeadlines"));
+        Assert.Equal(OrderId, deadlines.GetProperty("orderId").GetInt32());
+        Assert.Equal(JsonValueKind.Null, deadlines.GetProperty("orderDate").ValueKind);
+    }
+
+    [Fact]
     public async Task NewOrder_MovesPeriod_AndResetsTimeOutsideIt()
     {
         ActAsHeadOf(TestSeed.IiitDepartmentId);
@@ -360,7 +383,7 @@ public class TeacherSelectionWorkflowTests : IntegrationTestBase
             var order = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == OrderId);
             order.Id = OrderId + 1;
             order.Number = "13-ОД";
-            order.OrderDate = order.OrderDate.AddDays(1);
+            order.OrderDate = order.OrderDate!.Value.AddDays(1);
             order.TestingStageStartDate = new DateOnly(2026, 12, 1);
             db.Orders.Add(order);
             await db.SaveChangesAsync();

@@ -194,7 +194,7 @@ services.AddScoped<GroupReportService>();
 services.AddScoped<IDocxGeneratorService, DocxGeneratorService>();
 services.AddScoped<TestingRepository>();
 services.AddScoped<GroupsTestingService>();
-services.AddScoped<OrderApprovalAccess>();
+services.AddScoped<LprOperationAccess>();
 services.AddSingleton(TimeProvider.System);
 services.Configure<GroupsTestingOptions>(builder.Configuration.GetSection("GroupsTesting"));
 services.AddScoped<DisciplineRepository>();

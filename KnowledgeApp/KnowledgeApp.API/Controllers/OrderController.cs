@@ -36,7 +36,7 @@ public class OrderController : DocumentControllerBase
 
     [HttpPost("/startOrderProject/{id:int}")]
     public Task<IResult> StartOrderProject(int id, [FromBody] ProjectRequest request,
-        [FromServices] OrderApprovalAccess access, CancellationToken ct) =>
+        [FromServices] LprOperationAccess access, CancellationToken ct) =>
         Execute(async () =>
         {
             await RequireLpr(access, ct);
@@ -47,7 +47,7 @@ public class OrderController : DocumentControllerBase
 
     [HttpPut("/updateOrder/{id:int}")]
     public Task<IResult> UpdateOrder(int id, [FromBody] UpdateOrderDto request,
-        [FromServices] OrderApprovalAccess access, CancellationToken ct) =>
+        [FromServices] LprOperationAccess access, CancellationToken ct) =>
         Execute(async () =>
         {
             await RequireLpr(access, ct);
@@ -58,7 +58,7 @@ public class OrderController : DocumentControllerBase
     public Task<IResult> GetOrder(int id, CancellationToken ct) =>
         Execute(async () => DocumentFile(await _orderService.OpenFile(id, ct)));
 
-    private async Task RequireLpr(OrderApprovalAccess access, CancellationToken ct)
+    private async Task RequireLpr(LprOperationAccess access, CancellationToken ct)
     {
         if (!await access.IsAllowed(HttpContext, ct))
             throw new DocumentAccessException("Для работы с приказом нужны права ЛПР.");

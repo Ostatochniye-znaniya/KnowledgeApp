@@ -96,7 +96,8 @@ public sealed class TeacherWorkflowService
             return null;
         return await _context.Orders
             .AsNoTracking()
-            .Where(order => order.Status == OrderStatuses.Issued || order.Status == OrderStatuses.Project)
+            .Where(order => order.SemesterId == semesterId
+                && (order.Status == OrderStatuses.Issued || order.Status == OrderStatuses.Project))
             .OrderByDescending(order => order.CreatedAt)
             .ThenByDescending(order => order.Id)
             .Select(order => new TeacherStageDeadlinesDto(

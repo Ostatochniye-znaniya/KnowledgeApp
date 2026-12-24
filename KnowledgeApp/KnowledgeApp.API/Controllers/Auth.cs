@@ -25,6 +25,7 @@ public class AuthController : ControllerBase
     private readonly IMockAuthService _mockAuthService;
 
     private readonly string _adminApiBase;
+    private readonly string _serviceName;
 
     public AuthController(
         IHttpClientFactory httpClientFactory,
@@ -39,9 +40,8 @@ public class AuthController : ControllerBase
         _context = context;
         _mockAuthService = mockAuthService;
 
-        _adminApiBase = Environment.GetEnvironmentVariable("ADMIN_API_BASE_URL")
-                        ?? _configuration["Auth:AdminApiBaseUrl"]
-                        ?? "https://admin.pd.dezzzmond.online";
+        _adminApiBase = AdminApiAuthSettings.BaseUrl(_configuration);
+        _serviceName = AdminApiAuthSettings.ServiceName(_configuration);
     }
 
     [HttpPost("callback")]
@@ -58,7 +58,21 @@ public class AuthController : ControllerBase
             }
         }
 
-        // 2. Реальная авторизация через Admin API
+        // 2. Реальная авторизация через Admin API.
+        // Новый вход: Admin API возвращает пользователя с auth_session_id, который мы меняем на токены.
+        if (!string.IsNullOrWhiteSpace(request.AuthSessionId))
+        {
+            if (!Guid.TryParse(request.AuthSessionId, out var authSessionId))
+                return BadRequest(new { detail = "Некорректный auth_session_id" });
+
+            var exchanged = await ExchangeAuthSession(authSessionId);
+            if (exchanged == null)
+                return Unauthorized(new { detail = "Не удалось завершить вход через Admin API. Войдите заново." });
+
+            request.Access = exchanged.AccessToken;
+            request.Refresh = exchanged.RefreshToken;
+        }
+
         if (string.IsNullOrWhiteSpace(request.Access) || string.IsNullOrWhiteSpace(request.Refresh))
         {
             return BadRequest(new { detail = "Missing tokens" });
@@ -696,6 +710,58 @@ public class AuthController : ControllerBase
         }
     }
 
+    private async Task<PolytechTokenResponse?> ExchangeAuthSession(Guid authSessionId)
+    {
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(15);
+
+            var endpoint = $"{_adminApiBase}/api/v1/users/exchange_oauth_token";
+            var response = await client.PostAsJsonAsync(endpoint, new
+            {
+                auth_session_id = authSessionId,
+                service_name = _serviceName
+            });
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Admin API rejected auth session exchange: HTTP {StatusCode}", (int)response.StatusCode);
+                return null;
+            }
+
+            return ParseTokenResponse(await response.Content.ReadAsStringAsync());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            _logger.LogError(ex, "Exception while exchanging auth session in Admin API");
+            return null;
+        }
+    }
+
+    /// <summary>Разбирает ответ Admin API с токенами; null, если токенов нет.</summary>
+    public static PolytechTokenResponse? ParseTokenResponse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) return null;
+
+        static string Read(JsonElement root, string name) =>
+            root.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null
+                ? (value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText()) ?? ""
+                : "";
+
+        var tokens = new PolytechTokenResponse
+        {
+            UserId = Read(root, "user_id"),
+            AccessToken = Read(root, "access_token"),
+            RefreshToken = Read(root, "refresh_token")
+        };
+        return string.IsNullOrWhiteSpace(tokens.AccessToken) || string.IsNullOrWhiteSpace(tokens.RefreshToken)
+            ? null
+            : tokens;
+    }
+
     private async Task<PolytechTokenResponse?> RefreshWithAdminApi(string access, string refresh, string userId)
     {
         try
@@ -779,6 +845,9 @@ public class AuthController : ControllerBase
 
 public class AuthCallbackRequest
 {
+    [JsonPropertyName("auth_session_id")]
+    public string? AuthSessionId { get; set; }
+
     [JsonPropertyName("access")]
     public string Access { get; set; } = string.Empty;
 
@@ -800,8 +869,27 @@ public class UserProfileDto
     [JsonPropertyName("patronymic")]
     public string? Patronymic { get; set; }
 
+    private string? _email;
+
+    /// <summary>
+    /// Почта пользователя. Новый Admin API отдаёт список emails вместо поля email,
+    /// поэтому при пустом email берём основной адрес из списка.
+    /// </summary>
     [JsonPropertyName("email")]
-    public string? Email { get; set; }
+    public string? Email
+    {
+        get => !string.IsNullOrWhiteSpace(_email) ? _email : PrimaryEmail();
+        set => _email = value;
+    }
+
+    [JsonPropertyName("emails")]
+    public List<UserEmailDto>? Emails { get; set; }
+
+    private string? PrimaryEmail() =>
+        Emails?.Where(e => !string.IsNullOrWhiteSpace(e.Email))
+            .OrderByDescending(e => e.IsPrimary)
+            .Select(e => e.Email!.Trim())
+            .FirstOrDefault();
 
     [JsonPropertyName("faculty")]
     public string? Faculty { get; set; }
@@ -820,4 +908,13 @@ public class AuthRefreshRequest
 
     [JsonPropertyName("user_id")]
     public string? UserId { get; set; }
+}
+
+public class UserEmailDto
+{
+    [JsonPropertyName("email")]
+    public string? Email { get; set; }
+
+    [JsonPropertyName("is_primary")]
+    public bool IsPrimary { get; set; }
 }

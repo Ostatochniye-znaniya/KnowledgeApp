@@ -33,7 +33,7 @@ public sealed class AnalyticalReportService
         IPdfGeneratorService pdfGenerator,
         OrderPdfGenerator orderPdf,
         OrderRepository orders,
-        TestingService testingService,
+        IStudentDirectoryClient studentDirectory,
         ILogger<AnalyticalReportService> logger)
     {
         _context = context;
@@ -237,8 +237,8 @@ public sealed class AnalyticalReportService
 
         foreach (var order in orders)
         {
-            var number = string.IsNullOrWhiteSpace(order.Number) ? "" : $"№ {order.Number} ";
-            var title = $"Приказ {number}«{order.Name}» от {order.OrderDate:dd.MM.yyyy}";
+            var number = string.IsNullOrWhiteSpace(order.Number) ? string.Empty : $" №{order.Number.Trim()}";
+            var title = $"Приказ{number} от {order.OrderDate:dd.MM.yyyy} «{order.Name}»";
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
@@ -246,6 +246,8 @@ public sealed class AnalyticalReportService
                     ? _orderPdf.Generate(await _orders.GetDetails(order.Id, cancellationToken)
                         ?? throw new DocumentNotFoundException("Приказ не найден"))
                     : await ReadStoredPdf(title, order.FileKey, cancellationToken)
+                        ?? throw new StoredFileMissingException($"Файл «{title}» не найден в хранилище."),
+                IsOrder = true
             });
         }
 
