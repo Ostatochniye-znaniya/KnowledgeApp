@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using KnowledgeApp.API.Seeding;
+using KnowledgeApp.Application.Interfaces;
 using KnowledgeApp.Application.Services;
 using KnowledgeApp.Domain.Enums;
 using KnowledgeApp.Infrastructure.Entities;
@@ -62,6 +63,97 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
         var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
         Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(pdf, 0, 5));
+        var pdfText = ReadPdfText(pdf);
+        Assert.Contains("За выбранный семестр нет данных о результатах проверки.", pdfText);
+        Assert.DoesNotContain("во исполнение Приказа", pdfText);
+        Assert.DoesNotContain("Приложение", pdfText);
+    }
+
+    [Fact]
+    public async Task DeleteAnalyticalReport_RemovesItsRecordAndPdfFromMinioOnlyForLpr()
+    {
+        var semesterId = await EnsureCurrentSemesterExists();
+        using var client = await CreateAuthedClientWithMinio();
+        using var createResponse = await client.PostAsJsonAsync("LprReports/CreateAnalyticalReport", new { semesterId });
+        Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var reportId = created.GetProperty("id").GetInt32();
+
+        await using var db = Factory.CreateDbContext();
+        var key = await db.AnalyticalReportDocuments.Where(report => report.Id == reportId)
+            .Select(report => report.FileKey).SingleAsync();
+        using var storage = new S3FileStorage(_minio.CreateOptions(_bucket), NullLogger<S3FileStorage>.Instance);
+        var deletePath = $"LprReports/DeleteAnalyticalReport/{reportId}";
+
+        using var teacherRequest = new HttpRequestMessage(HttpMethod.Delete, deletePath);
+        teacherRequest.Headers.Add("X-Mock-Role", "Teacher");
+        using var forbidden = await client.SendAsync(teacherRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        await using (var originalPdf = await storage.OpenReadAsync(key))
+            Assert.NotNull(originalPdf);
+        Assert.True(await db.AnalyticalReportDocuments.AnyAsync(report => report.Id == reportId));
+
+        using var lprRequest = new HttpRequestMessage(HttpMethod.Delete, deletePath);
+        lprRequest.Headers.Add("X-Mock-Role", "Lpr");
+        using var deleted = await client.SendAsync(lprRequest);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.False(await db.AnalyticalReportDocuments.AnyAsync(report => report.Id == reportId));
+        await using var deletedPdf = await storage.OpenReadAsync(key);
+        Assert.Null(deletedPdf);
+
+        using var download = await client.GetAsync($"LprReports/DownloadAnalyticalReport/{reportId}");
+        Assert.Equal(HttpStatusCode.NotFound, download.StatusCode);
+        using var repeatedDelete = await client.DeleteAsync(deletePath);
+        Assert.Equal(HttpStatusCode.NotFound, repeatedDelete.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateReport_DoesNotReuseImportedPdfWhenDatabaseHasNoResults()
+    {
+        var semesterId = await EnsureCurrentSemesterExists();
+        using var client = await CreateAuthedClientWithMinio();
+        var sourcePdf = CreateMarkerPdf("IMPORTED_PDF_SOURCE_MARKER");
+        var sourceKey = $"analytical-reports/{Guid.NewGuid():N}.pdf";
+        using var storage = new S3FileStorage(_minio.CreateOptions(_bucket), NullLogger<S3FileStorage>.Instance);
+        await storage.SaveAsync(sourceKey, new MemoryStream(sourcePdf), "application/pdf");
+
+        int sourceDocumentId;
+        await using (var db = Factory.CreateDbContext())
+        {
+            var sourceDocument = new AnalyticalReportDocument
+            {
+                SemesterId = semesterId,
+                CreatedAt = DateTime.UtcNow,
+                FileKey = sourceKey,
+                FileName = "Исходный_аналитический_отчёт_2023-2024.pdf",
+                AggregateDataJson = "{\"source\":\"imported-pdf\"}"
+            };
+            db.AnalyticalReportDocuments.Add(sourceDocument);
+            await db.SaveChangesAsync();
+            sourceDocumentId = sourceDocument.Id;
+        }
+
+        using var createResponse = await client.PostAsJsonAsync("LprReports/CreateAnalyticalReport", new
+        {
+            semesterId
+        });
+
+        Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var reportId = created.GetProperty("id").GetInt32();
+        Assert.NotEqual(sourceDocumentId, reportId);
+        Assert.False(created.GetProperty("isImportedSource").GetBoolean());
+
+        using var downloadResponse = await client.GetAsync($"LprReports/DownloadAnalyticalReport/{reportId}");
+        Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
+        var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
+        var pdfText = ReadPdfText(pdf);
+        Assert.DoesNotContain("IMPORTED_PDF_SOURCE_MARKER", pdfText);
+
+        using var deleteSource = await client.DeleteAsync($"LprReports/DeleteAnalyticalReport/{sourceDocumentId}");
+        Assert.Equal(HttpStatusCode.Conflict, deleteSource.StatusCode);
+        await using var storedSource = await storage.OpenReadAsync(sourceKey);
+        Assert.NotNull(storedSource);
     }
 
     [Fact]
@@ -112,9 +204,9 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
 
             db.Orders.Add(new Order
             {
-                Number = "TEST-1",
+                Number = null,
                 Name = "Integration order",
-                Status = "issued",
+                Status = "draft",
                 OrderDate = new DateOnly(2026, 12, 1),
                 SemesterId = semesterId,
                 EducationControlDepartmentHead = "Test",
@@ -180,6 +272,42 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
                 SourceSystem = "integration-test",
                 RetrievedAt = DateTime.UtcNow
             });
+
+            var oldSemesterId = await db.Semesters.Where(item => item.Id != semesterId)
+                .OrderBy(item => item.Id)
+                .Select(item => item.Id)
+                .FirstAsync();
+            db.ScheduleDocuments.AddRange(
+                new ScheduleDocument
+                {
+                    FacultyId = otherFaculty.Id,
+                    SemesterId = semesterId,
+                    FileKey = $"schedules/{Guid.NewGuid():N}.pdf",
+                    FileName = "missing-schedule.pdf",
+                    FileSize = schedulePdf.Length,
+                    UploadedAt = DateTime.UtcNow,
+                    Status = DocumentStatus.Pending
+                },
+                new ScheduleDocument
+                {
+                    FacultyId = otherFaculty.Id,
+                    SemesterId = oldSemesterId,
+                    FileKey = scheduleKey,
+                    FileName = "old-schedule.pdf",
+                    FileSize = schedulePdf.Length,
+                    UploadedAt = DateTime.UtcNow,
+                    Status = DocumentStatus.Pending
+                },
+                new ScheduleDocument
+                {
+                    Faculty = new Faculty { FacultyName = "FACULTY_WITHOUT_RESULTS" },
+                    SemesterId = semesterId,
+                    FileKey = scheduleKey,
+                    FileName = "unreported-faculty-schedule.pdf",
+                    FileSize = schedulePdf.Length,
+                    UploadedAt = DateTime.UtcNow,
+                    Status = DocumentStatus.Pending
+                });
             await db.SaveChangesAsync();
         }
 
@@ -201,7 +329,7 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.Equal("Все факультеты", created.GetProperty("facultyName").GetString());
         Assert.Equal(JsonValueKind.Null, created.GetProperty("facultyId").ValueKind);
         Assert.Equal(3, created.GetProperty("groupCount").GetInt32());
-        Assert.Equal(11, created.GetProperty("studentCount").GetInt32());
+        Assert.Equal(15, created.GetProperty("studentCount").GetInt32());
 
         using var listResponse = await client.GetAsync(
             $"LprReports/GetAnalyticalReports?semesterId={semesterId}");
@@ -215,20 +343,32 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         Assert.Equal("application/pdf", downloadResponse.Content.Headers.ContentType?.MediaType);
         var pdf = await downloadResponse.Content.ReadAsByteArrayAsync();
         Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(pdf, 0, 5));
-        using var pdfDocument = new iText.Kernel.Pdf.PdfDocument(
-            new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        var pdfText = string.Join(Environment.NewLine,
-            Enumerable.Range(1, pdfDocument.GetNumberOfPages())
-                .Select(page => iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(
-                    pdfDocument.GetPage(page))));
+        var pdfText = ReadPdfText(pdf);
         Assert.DoesNotContain("Отчет о проверке остаточных знаний", pdfText);
-        Assert.Contains("График проверки остаточных знаний", pdfText);
-        Assert.Contains("Приложение 2. Список сокращений", pdfText);
-        Assert.Contains("Приложение 3. Сведения по учебным группам", pdfText);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(pdfText, "График проверки остаточных знаний"));
+        Assert.DoesNotContain("integration-schedule.pdf", pdfText);
+        Assert.Contains("Приложение 1. Приказ от 01.12.2026", pdfText);
+        Assert.DoesNotContain("Приказ №", pdfText);
+        Assert.Contains("Приложение 2. Список используемых сокращений", pdfText);
+        Assert.DoesNotContain("Таблица результаты проверки остаточных знаний", pdfText);
+        Assert.Contains("Приложение 3. График проверки остаточных знаний", pdfText);
         Assert.Contains("UNIVERSITY_UNION_FACULTY", pdfText);
         Assert.Contains("ORDER_APPENDIX_MARKER", pdfText);
         Assert.Contains("SCHEDULE_APPENDIX_MARKER", pdfText);
+        Assert.DoesNotContain("missing-schedule.pdf", pdfText);
+        Assert.DoesNotContain("old-schedule.pdf", pdfText);
+        Assert.DoesNotContain("FACULTY_WITHOUT_RESULTS", pdfText);
         Assert.DoesNotContain("TEACHER_APPENDIX_MARKER", pdfText);
+        var approvalPosition = pdfText.LastIndexOf("Лист согласования", StringComparison.Ordinal);
+        Assert.True(approvalPosition > pdfText.IndexOf("ORDER_APPENDIX_MARKER", StringComparison.Ordinal));
+        Assert.True(approvalPosition > pdfText.IndexOf("SCHEDULE_APPENDIX_MARKER", StringComparison.Ordinal));
+    }
+
+    private static string ReadPdfText(byte[] pdf)
+    {
+        using var document = new iText.Kernel.Pdf.PdfDocument(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
+        return string.Join(Environment.NewLine, Enumerable.Range(1, document.GetNumberOfPages())
+            .Select(page => iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(document.GetPage(page))));
     }
 
     private static byte[] CreateMarkerPdf(string marker)
@@ -273,6 +413,8 @@ public sealed class AnalyticalReportApiTests : IntegrationTestBase, IClassFixtur
         {
             services.RemoveAll<KnowledgeApp.Infrastructure.Storage.S3StorageOptions>();
             services.AddSingleton(options);
+            services.RemoveAll<IStudentDirectoryClient>();
+            services.AddScoped<IStudentDirectoryClient, DevelopmentStudentDirectoryClient>();
         }));
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {

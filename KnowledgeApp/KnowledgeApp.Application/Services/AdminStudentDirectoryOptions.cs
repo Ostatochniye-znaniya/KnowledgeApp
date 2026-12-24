@@ -41,7 +41,7 @@ public sealed class AdminStudentDirectoryOptions
     /// user_data — JSON, закодированный для куки: фронт кодирует его один раз,
     /// мок-авторизация бэка — дважды. Раскодируем, пока не получится JSON.
     /// </summary>
-    private static string? ReadExternalId(string? cookieValue)
+    internal static string? ReadExternalId(string? cookieValue)
     {
         var json = cookieValue?.Trim();
         for (var attempt = 0; attempt < 3 && !string.IsNullOrEmpty(json); attempt++)

@@ -29,6 +29,7 @@ public sealed class ReportSubmissionProgressDto
     public string CurrentSemesterLabel { get; set; } = string.Empty;
     public int? SemesterId { get; set; }
     public string? SemesterLabel { get; set; }
+    public int SelectedGroupCount { get; set; }
     public int ExpectedReports { get; set; }
     public int SubmittedReports { get; set; }
     public int SignedReports { get; set; }

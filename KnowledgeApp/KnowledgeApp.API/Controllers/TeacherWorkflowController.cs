@@ -1,5 +1,6 @@
 using KnowledgeApp.API.Contracts;
 using KnowledgeApp.Application.Services;
+using KnowledgeApp.Application.Services.UniversitySchedule;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using System.ComponentModel.DataAnnotations;
@@ -9,11 +10,22 @@ namespace KnowledgeApp.API.Controllers;
 public sealed class TeacherWorkflowController : DocumentControllerBase
 {
     private readonly TeacherWorkflowService _teacherWorkflowService;
+    private readonly TestingAvailabilityService _availabilityService;
 
-    public TeacherWorkflowController(TeacherWorkflowService teacherWorkflowService)
+    public TeacherWorkflowController(
+        TeacherWorkflowService teacherWorkflowService,
+        TestingAvailabilityService availabilityService)
     {
         _teacherWorkflowService = teacherWorkflowService;
+        _availabilityService = availabilityService;
     }
+
+    /// <summary>Период тестирования по приказу и занятость всех назначенных на проверку преподавателей.</summary>
+    [HttpGet("{id:int}/availability")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public Task<IResult> GetTestingAvailability(int id, CancellationToken cancellationToken) =>
+        Execute(async () => Results.Json(await _availabilityService.ForTeacher(id, cancellationToken)));
 
     /// <summary>Возвращает тестирования, назначенные текущему преподавателю.</summary>
     [HttpGet]
@@ -21,7 +33,7 @@ public sealed class TeacherWorkflowController : DocumentControllerBase
     public Task<IResult> GetTestings(CancellationToken cancellationToken) =>
         Execute(async () => Results.Json(await _teacherWorkflowService.GetTestings(cancellationToken)));
 
-    /// <summary>Возвращает сроки этапов последнего приказа для текущего преподавателя.</summary>
+    /// <summary>Возвращает сроки этапов выданного приказа на текущий семестр.</summary>
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public Task<IResult> GetStageDeadlines(CancellationToken cancellationToken) =>

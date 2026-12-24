@@ -117,6 +117,19 @@ public class ScheduleDocumentRepository
         return affected > 0;
     }
 
+    /// <summary>
+    /// Удаляет запись графика, если файл не заменили с момента чтения (повторная загрузка
+    /// меняет FileKey). Возвращает false, если удалять нечего или запись успела измениться.
+    /// </summary>
+    public async Task<bool> Delete(int id, string fileKey)
+    {
+        var affected = await _context.ScheduleDocuments
+            .Where(d => d.Id == id && d.FileKey == fileKey)
+            .ExecuteDeleteAsync();
+
+        return affected > 0;
+    }
+
     private static IQueryable<ScheduleDocumentModel> Project(IQueryable<ScheduleDocument> documents) =>
         documents.Select(d => new ScheduleDocumentModel
         {

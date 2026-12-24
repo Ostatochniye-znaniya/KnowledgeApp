@@ -1,4 +1,6 @@
+using KnowledgeApp.API.Auth;
 using KnowledgeApp.API.Contracts;
+using KnowledgeApp.Application.Exceptions;
 using KnowledgeApp.Application.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -54,6 +56,24 @@ public sealed class LprReportsController(
     [HttpGet("~/LprReports/DownloadAnalyticalReport/{id:int}")]
     public Task<IResult> DownloadAnalyticalReport(int id, CancellationToken cancellationToken) =>
         Execute(async () => DocumentFile(await analyticalReportService.OpenFile(id, cancellationToken)));
+
+    [HttpDelete("~/LprReports/DeleteAnalyticalReport/{id:int}")]
+    [EndpointSummary("Удаляет сформированный сводный отчёт и его PDF из хранилища.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public Task<IResult> DeleteAnalyticalReport(int id, [FromServices] LprOperationAccess access,
+        CancellationToken cancellationToken) =>
+        Execute(async () =>
+        {
+            if (!await access.IsAllowed(HttpContext, cancellationToken))
+                throw new DocumentAccessException("Удалять сводные отчёты может только ЛПР.");
+
+            await analyticalReportService.DeleteReport(id, cancellationToken);
+            return Results.NoContent();
+        });
 
     [HttpGet("~/LprReports/GetReports")]
     public Task<IResult> GetReports([FromQuery] int? facultyId, [FromQuery] int? departmentId,

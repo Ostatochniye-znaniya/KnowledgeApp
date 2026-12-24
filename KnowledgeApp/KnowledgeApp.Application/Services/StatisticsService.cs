@@ -106,25 +106,44 @@ public sealed class StatisticsService
         if (selectedSemester is null)
             return result;
 
-        var profiles = await _context.StudyPrograms.AsNoTracking()
-            .Where(program => program.Department != null &&
-                (scope.FacultyId == null || program.Department.FacultyId == scope.FacultyId) &&
-                (scope.DepartmentId == null || program.DepartmentId == scope.DepartmentId))
-            .Select(program => new
+        var selectedGroups = _context.GroupParticipationDecisions.AsNoTracking()
+            .Where(decision => decision.SemesterId == selectedSemester.Id &&
+                decision.SelectedGroupId.HasValue)
+            .Join(_context.StudyPrograms.AsNoTracking(),
+                decision => decision.StudyProgramId,
+                program => program.Id,
+                (decision, program) => new { Decision = decision, Program = program })
+            .Join(_context.StudyGroups.AsNoTracking(),
+                item => item.Decision.SelectedGroupId,
+                group => (int?)group.Id,
+                (item, group) => new { item.Decision, item.Program, Group = group })
+            .Where(item => item.Group.StudyProgramId == item.Decision.StudyProgramId &&
+                item.Program.Department != null &&
+                (scope.FacultyId == null || item.Program.Department.FacultyId == scope.FacultyId) &&
+                (scope.DepartmentId == null || item.Program.DepartmentId == scope.DepartmentId))
+            .Select(item => new
             {
-                program.Id,
-                FacultyId = program.Department!.FacultyId
-            })
+                item.Decision.Id,
+                GroupId = item.Group.Id
+            });
+        var approvedDecisions = await selectedGroups
+            .Distinct()
             .ToListAsync(cancellationToken);
-        result.ExpectedReports = ReportProgressCalculations.CalculateExpectedReports(
-            profiles.Select(profile => new ReportProgressProfile(profile.Id, profile.FacultyId)),
-            new PlanningSemester(selectedSemester.Id, selectedSemester.SemesterYear, selectedSemester.SemesterPart));
+        var selectedGroupIds = approvedDecisions.Select(item => item.GroupId).Distinct().ToArray();
+        var approvedDecisionIds = approvedDecisions.Select(item => item.Id).ToArray();
+        result.SelectedGroupCount = selectedGroupIds.Length;
+        result.ExpectedReports = result.SelectedGroupCount * 2;
 
         var reportStates = await (
                 from testing in _context.Testings.AsNoTracking()
+                join decision in _context.GroupParticipationDecisions.AsNoTracking()
+                    on testing.GroupParticipationDecisionId equals (int?)decision.Id
                 join report in _context.Reports.AsNoTracking()
                     on testing.ReportId equals (int?)report.Id
                 where testing.SemesterId == selectedSemester.Id
+                    && approvedDecisionIds.Contains(decision.Id)
+                    && decision.SelectedGroupId == testing.GroupId
+                    && selectedGroupIds.Contains(testing.GroupId)
                     && report.FilePath != null
                     && report.FilePath != ""
                     && (scope.FacultyId == null ||

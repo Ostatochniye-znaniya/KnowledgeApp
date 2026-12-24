@@ -44,13 +44,12 @@ public sealed class TeacherWorkflowService
             {
                 testing.Id,
                 testing.ReportId,
+                testing.SemesterId,
                 GroupName = testing.Group!.GroupNumber,
                 DisciplineName = testing.Discipline!.Name,
                 testing.ScheduledDate,
                 testing.ScheduledTime,
                 testing.ScheduledPair,
-                testing.SelectionPeriodStart,
-                testing.SelectionPeriodEnd,
                 testing.RecommendedDate,
                 testing.RecommendedPair,
                 testing.IsInPerson,
@@ -61,6 +60,9 @@ public sealed class TeacherWorkflowService
                 RespondedAt = approval.RespondedAt
             })
             .ToListAsync(cancellationToken);
+        // Период выбора — 2-й этап приказа на семестр проверки; без выданного приказа выбирать время нельзя
+        var periods = await TestingStagePeriod.ForSemesters(
+            _context, rows.Where(t => t.SemesterId.HasValue).Select(t => t.SemesterId!.Value), cancellationToken);
 
         return rows.Select(t => new TeacherTestingApprovalDto(
                 t.Id,
@@ -70,8 +72,8 @@ public sealed class TeacherWorkflowService
                 t.ScheduledDate.HasValue ? DateOnly.FromDateTime(t.ScheduledDate.Value) : null,
                 t.ScheduledTime.HasValue ? TimeOnly.FromTimeSpan(t.ScheduledTime.Value) : null,
                 t.ScheduledPair,
-                t.SelectionPeriodStart.HasValue ? DateOnly.FromDateTime(t.SelectionPeriodStart.Value) : null,
-                t.SelectionPeriodEnd.HasValue ? DateOnly.FromDateTime(t.SelectionPeriodEnd.Value) : null,
+                t.SemesterId.HasValue ? periods.GetValueOrDefault(t.SemesterId.Value)?.Start : null,
+                t.SemesterId.HasValue ? periods.GetValueOrDefault(t.SemesterId.Value)?.End : null,
                 t.RecommendedDate.HasValue ? DateOnly.FromDateTime(t.RecommendedDate.Value) : null,
                 t.RecommendedPair,
                 t.IsInPerson,
@@ -89,9 +91,12 @@ public sealed class TeacherWorkflowService
         CancellationToken cancellationToken)
     {
         RequireTeacher();
+        var semesterId = await TestingStagePeriod.CurrentSemesterId(_context, cancellationToken);
+        if (semesterId is null)
+            return null;
         return await _context.Orders
             .AsNoTracking()
-            .Where(order => order.Status == OrderStatuses.Issued)
+            .Where(order => order.Status == OrderStatuses.Issued && order.SemesterId == semesterId)
             .OrderByDescending(order => order.OrderDate)
             .ThenByDescending(order => order.Id)
             .Select(order => new TeacherStageDeadlinesDto(
@@ -200,13 +205,7 @@ public sealed class TeacherWorkflowService
                 cancellationToken);
         if (testing is null)
             throw new DocumentNotFoundException("Назначенное тестирование не найдено");
-        if (!testing.SelectionPeriodStart.HasValue || !testing.SelectionPeriodEnd.HasValue)
-            throw new DocumentValidationException("Для тестирования не задан период выбора времени.");
-        if (selectedDate < DateOnly.FromDateTime(testing.SelectionPeriodStart.Value) ||
-            selectedDate > DateOnly.FromDateTime(testing.SelectionPeriodEnd.Value))
-        {
-            throw new DocumentValidationException("Выбранная дата должна входить в заданный период.");
-        }
+        await EnsureInTestingPeriod(testing, selectedDate, cancellationToken);
 
         var (normalizedRoom, normalizedLmsUrl) = NormalizeDelivery(room, lmsUrl);
         var candidate = new Testing
@@ -258,13 +257,7 @@ public sealed class TeacherWorkflowService
             .SingleAsync(a => a.TestingId == testingId && a.TeacherId == teacherId, cancellationToken);
         if (!string.Equals(approval.Status, PendingApproval, StringComparison.Ordinal))
             throw new DocumentConflictException("Ответ по этому тестированию уже отправлен.");
-        if (!testing.SelectionPeriodStart.HasValue || !testing.SelectionPeriodEnd.HasValue)
-            throw new DocumentValidationException("Для тестирования не задан период выбора времени.");
-        if (selectedDate < DateOnly.FromDateTime(testing.SelectionPeriodStart.Value) ||
-            selectedDate > DateOnly.FromDateTime(testing.SelectionPeriodEnd.Value))
-        {
-            throw new DocumentValidationException("Выбранная дата должна входить в заданный период.");
-        }
+        await EnsureInTestingPeriod(testing, selectedDate, cancellationToken);
 
         var scheduledDate = selectedDate.ToDateTime(TimeOnly.MinValue);
         var scheduledTime = pair.StartsAt.ToTimeSpan();
@@ -285,8 +278,7 @@ public sealed class TeacherWorkflowService
                                 a.TestingId == t.Id &&
                                 a.TeacherId == teacherId &&
                                 a.Status == PendingApproval) &&
-                            t.SelectionPeriodStart <= scheduledDate &&
-                            t.SelectionPeriodEnd >= scheduledDate)
+                            t.SelectionPeriodStart.HasValue)
                 .ExecuteUpdateAsync(update => update
                     .SetProperty(t => t.ScheduledDate, scheduledDate)
                     .SetProperty(t => t.ScheduledTime, scheduledTime)
@@ -335,15 +327,9 @@ public sealed class TeacherWorkflowService
             .SingleAsync(a => a.TestingId == testingId && a.TeacherId == teacherId, cancellationToken);
         if (!string.Equals(approval.Status, "approved", StringComparison.Ordinal))
             throw new DocumentConflictException("Изменить время может только согласовавший назначение преподаватель.");
-        if (!testing.SelectionPeriodStart.HasValue || !testing.SelectionPeriodEnd.HasValue)
-            throw new DocumentValidationException("Для тестирования не задан период выбора времени.");
         if (!testing.ScheduledDate.HasValue || !testing.ScheduledTime.HasValue)
             throw new DocumentConflictException("Для тестирования ещё не выбрано время.");
-        if (selectedDate < DateOnly.FromDateTime(testing.SelectionPeriodStart.Value) ||
-            selectedDate > DateOnly.FromDateTime(testing.SelectionPeriodEnd.Value))
-        {
-            throw new DocumentValidationException("Выбранная дата должна входить в заданный период.");
-        }
+        await EnsureInTestingPeriod(testing, selectedDate, cancellationToken);
 
         var scheduledDate = selectedDate.ToDateTime(TimeOnly.MinValue);
         var scheduledTime = pair.StartsAt.ToTimeSpan();
@@ -365,8 +351,7 @@ public sealed class TeacherWorkflowService
                 .Where(t => t.Id == testingId &&
                             t.ScheduledDate == currentScheduledDate &&
                             t.ScheduledTime == currentScheduledTime &&
-                            t.SelectionPeriodStart <= scheduledDate &&
-                            t.SelectionPeriodEnd >= scheduledDate &&
+                            t.SelectionPeriodStart.HasValue &&
                             _context.TestingTeacherApprovals.Any(a =>
                                 a.TestingId == testingId &&
                                 a.TeacherId == teacherId &&
@@ -390,6 +375,21 @@ public sealed class TeacherWorkflowService
 
         return (await GetTestings(cancellationToken))
             .Single(t => t.TestingId == testingId);
+    }
+
+    /// <summary>
+    /// Дата должна входить во 2-й этап выданного приказа на семестр проверки. Тестирование без
+    /// SelectionPeriodStart ещё не назначено кафедрой — выбирать для него время рано.
+    /// </summary>
+    private async Task EnsureInTestingPeriod(Testing testing, DateOnly selectedDate, CancellationToken cancellationToken)
+    {
+        if (!testing.SelectionPeriodStart.HasValue)
+            throw new DocumentValidationException("Кафедра ещё не назначила это тестирование.");
+        var period = await TestingStagePeriod.ForSemester(_context, testing.SemesterId, cancellationToken)
+                     ?? throw new DocumentValidationException(TestingStagePeriod.MissingOrderMessage);
+        if (!period.Contains(selectedDate))
+            throw new DocumentValidationException(
+                $"Выбранная дата должна входить в период тестирования ({period.Start:dd.MM.yyyy}–{period.End:dd.MM.yyyy}).");
     }
 
     public async Task<IReadOnlyList<WorkflowNotificationDto>> GetNotifications(
