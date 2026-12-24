@@ -1,3 +1,4 @@
+using KnowledgeApp.Domain.Enums;
 using KnowledgeApp.Application.DTOs;
 using KnowledgeApp.Application.DTOs.Documents;
 using KnowledgeApp.Application.Exceptions;
@@ -5,6 +6,7 @@ using KnowledgeApp.Application.Interfaces;
 using KnowledgeApp.Infrastructure.Context;
 using KnowledgeApp.Infrastructure.Entities;
 using KnowledgeApp.Infrastructure.Storage;
+using KnowledgeApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Text;
@@ -19,6 +21,8 @@ public sealed class AnalyticalReportService
     private const string HistoricalGeneratedFileName = "Сводный_аналитический_отчёт_2023-2024.pdf";
     private readonly KnowledgeTestDbContext _context;
     private readonly IFileStorage _storage;
+    private readonly OrderPdfGenerator _orderPdf;
+    private readonly OrderRepository _orders;
     private readonly IPdfGeneratorService _pdfGenerator;
     private readonly IStudentDirectoryClient _studentDirectory;
     private readonly ILogger<AnalyticalReportService> _logger;
@@ -27,11 +31,15 @@ public sealed class AnalyticalReportService
         KnowledgeTestDbContext context,
         IFileStorage storage,
         IPdfGeneratorService pdfGenerator,
+        OrderPdfGenerator orderPdf,
+        OrderRepository orders,
         IStudentDirectoryClient studentDirectory,
         ILogger<AnalyticalReportService> logger)
     {
         _context = context;
         _storage = storage;
+        _orderPdf = orderPdf;
+        _orders = orders;
         _pdfGenerator = pdfGenerator;
         _studentDirectory = studentDirectory;
         _logger = logger;
@@ -143,7 +151,7 @@ public sealed class AnalyticalReportService
         var createdAt = DateTime.UtcNow;
         var period = PeriodLabel(semester.SemesterYear, semester.SemesterPart, semester.YearPart);
         var order = await _context.Orders.AsNoTracking()
-            .Where(item => item.SemesterId == semesterId)
+            .Where(item => item.SemesterId == semesterId && item.Status == OrderStatuses.Issued)
             .OrderByDescending(item => item.OrderDate)
             .ThenByDescending(item => item.CreatedAt)
             .Select(item => new
@@ -221,7 +229,7 @@ public sealed class AnalyticalReportService
     {
         var documents = new List<AnalyticalReportAppendixDocumentDto>();
         var orders = await _context.Orders.AsNoTracking()
-            .Where(item => item.SemesterId == semesterId)
+            .Where(item => item.SemesterId == semesterId && item.Status == OrderStatuses.Issued)
             .OrderBy(item => item.OrderDate)
             .ThenBy(item => item.Id)
             .Select(item => new { item.Id, item.Number, item.Name, item.OrderDate, item.FileKey })
@@ -229,14 +237,16 @@ public sealed class AnalyticalReportService
 
         foreach (var order in orders)
         {
-            // Номер появляется только у изданного приказа; Id записи БД номером приказа не является.
             var number = string.IsNullOrWhiteSpace(order.Number) ? string.Empty : $" №{order.Number.Trim()}";
             var title = $"Приказ{number} от {order.OrderDate:dd.MM.yyyy} «{order.Name}»";
             documents.Add(new AnalyticalReportAppendixDocumentDto
             {
                 Title = title,
-                Content = await ReadStoredPdf(title, order.FileKey, cancellationToken)
-                    ?? throw new StoredFileMissingException($"Файл «{title}» не найден в хранилище."),
+                Content = order.FileKey.EndsWith(".docx", StringComparison.OrdinalIgnoreCase)
+                    ? _orderPdf.Generate(await _orders.GetDetails(order.Id, cancellationToken)
+                        ?? throw new DocumentNotFoundException("Приказ не найден"))
+                    : await ReadStoredPdf(title, order.FileKey, cancellationToken)
+                        ?? throw new StoredFileMissingException($"Файл «{title}» не найден в хранилище."),
                 IsOrder = true
             });
         }

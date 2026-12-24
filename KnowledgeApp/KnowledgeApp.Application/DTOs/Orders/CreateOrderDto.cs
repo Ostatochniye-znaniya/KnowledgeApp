@@ -2,7 +2,6 @@ namespace KnowledgeApp.Application.DTOs.Orders;
 
 public class CreateOrderDto
 {
-    public DateOnly? OrderDate { get; set; }
     public int? SemesterId { get; set; }
     public string? Status { get; set; }
     public string? EducationControlDepartmentHead { get; set; }

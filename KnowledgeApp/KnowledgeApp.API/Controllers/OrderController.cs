@@ -1,5 +1,7 @@
+using KnowledgeApp.API.Auth;
 using KnowledgeApp.Application.DTOs.Orders;
 using KnowledgeApp.Application.Services;
+using KnowledgeApp.Application.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
@@ -32,17 +34,33 @@ public class OrderController : DocumentControllerBase
     public Task<IResult> GetOrderDetails(int id, CancellationToken cancellationToken) =>
         Execute(async () => Results.Json(await _orderService.GetDetails(id, cancellationToken)));
 
-    [HttpPost("/signOrder/{id:int}")]
-    public Task<IResult> SignOrder(int id, CancellationToken cancellationToken) =>
-        Execute(async () => Results.Json(await _orderService.Sign(id, cancellationToken)));
-
-    [HttpGet("/getOrder/{id}")]
-    public Task<IResult> GetOrder(int id, CancellationToken cancellationToken) =>
+    [HttpPost("/startOrderProject/{id:int}")]
+    public Task<IResult> StartOrderProject(int id, [FromBody] ProjectRequest request,
+        [FromServices] LprOperationAccess access, CancellationToken ct) =>
         Execute(async () =>
         {
-            var file = await _orderService.OpenFile(id, cancellationToken);
-            HttpContext.Response.Headers["X-Content-Type-Options"] = "nosniff";
-            HttpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{file.FileName}\"";
-            return Results.File(file.Content, file.ContentType);
+            await RequireLpr(access, ct);
+            return Results.Json(await _orderService.StartProject(id, request.Version, ct));
         });
+
+    public sealed record ProjectRequest(string Version);
+
+    [HttpPut("/updateOrder/{id:int}")]
+    public Task<IResult> UpdateOrder(int id, [FromBody] UpdateOrderDto request,
+        [FromServices] LprOperationAccess access, CancellationToken ct) =>
+        Execute(async () =>
+        {
+            await RequireLpr(access, ct);
+            return Results.Json(await _orderService.Update(id, request, ct));
+        });
+
+    [HttpGet("/getOrder/{id:int}")]
+    public Task<IResult> GetOrder(int id, CancellationToken ct) =>
+        Execute(async () => DocumentFile(await _orderService.OpenFile(id, ct)));
+
+    private async Task RequireLpr(LprOperationAccess access, CancellationToken ct)
+    {
+        if (!await access.IsAllowed(HttpContext, ct))
+            throw new DocumentAccessException("Для работы с приказом нужны права ЛПР.");
+    }
 }

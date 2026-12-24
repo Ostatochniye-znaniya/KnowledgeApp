@@ -453,7 +453,7 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
                         .HasColumnType("date")
                         .HasColumnName("online_seminar_date");
 
-                    b.Property<DateOnly>("OrderDate")
+                    b.Property<DateOnly?>("OrderDate")
                         .HasColumnType("date")
                         .HasColumnName("order_date");
 
@@ -536,7 +536,7 @@ namespace KnowledgeApp.Infrastructure.Data.Migrations
 
                     b.ToTable("orders", null, t =>
                         {
-                            t.HasCheckConstraint("CK_orders_status", "`status` IN ('draft', 'issued')");
+                            t.HasCheckConstraint("CK_orders_status", "`status` IN ('draft', 'project', 'issued')");
                         });
                 });
 

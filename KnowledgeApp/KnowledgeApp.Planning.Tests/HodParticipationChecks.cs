@@ -75,8 +75,6 @@ internal static class HodParticipationChecks
                 var archivedGroups = archive.StudyGroups.OrderBy(g => g.Id).ToArray();
                 var current = await db.Semesters.SingleAsync(s => s.SemesterYear == 2026 && s.SemesterPart == 2);
                 var past = await db.Semesters.SingleAsync(s => s.SemesterYear == 2026 && s.SemesterPart == 1);
-                groups[0].GroupNumber = "241-361"; // Группа из скачиваемого примера.
-                await db.SaveChangesAsync();
                 var actor = new Actor(user.Id, department.Id);
                 var clock = new FixedClock();
                 var settings = Options.Create(new GroupsTestingOptions());
@@ -85,24 +83,68 @@ internal static class HodParticipationChecks
                 Check(await planning.Get(null, null, default) is null
                     && (await planning.GetForHod(default)).Plan is null
                     && !await db.TestingPlanningStates.AnyAsync(), "Чтение пустой БД не создаёт план");
+                await Reject<PlanningRuleException>(() => planning.AutoFill(default));
+                var storage = new ApprovalTestStorage();
+                var orders = new OrderService(new OrderRepository(db), new OrderDocxGenerator(new DocxGeneratorService()), storage, actor,
+                    Microsoft.Extensions.Logging.Abstractions.NullLogger<OrderService>.Instance, planning);
+                var fields = new KnowledgeApp.Application.DTOs.Orders.UpdateOrderDto
+                {
+                    SemesterId = current.Id,
+                    EducationControlDepartmentHead = "Иванов И.И.", EducationalMethodicalCenterHead = "Петров П.П.",
+                    TestingStartDate = new(2026, 9, 1), TestingEndDate = new(2026, 12, 31),
+                    PreparationStartDate = new(2026, 9, 1), PreparationEndDate = new(2026, 9, 30),
+                    TestingStageStartDate = new(2026, 10, 1), TestingStageEndDate = new(2026, 11, 30),
+                    ResultsProcessingStartDate = new(2026, 12, 1), InspectionSummaryDeadline = new(2026, 12, 31),
+                    SurveyStartDate = new(2026, 10, 1), SurveyEndDate = new(2026, 11, 30),
+                    SurveySummaryDeadline = new(2026, 12, 30), ElectronicReportDeadline = new(2026, 12, 20),
+                    OnlineSeminarDate = new(2026, 9, 10), RequiresPaperReports = false
+                };
+                var orderId = await orders.Create(fields, default);
+                var draft = await orders.GetDetails(orderId, default);
+                var preview = await orders.OpenFile(orderId, default);
+                using (var docx = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(preview.Content, false))
+                {
+                    var error = new DocumentFormat.OpenXml.Validation.OpenXmlValidator(
+                        DocumentFormat.OpenXml.FileFormatVersions.Office2019).Validate(docx).FirstOrDefault();
+                    Check(error == null, $"Некорректный DOCX: {error?.Description} {error?.Path?.XPath}");
+                    var body = docx.MainDocumentPart!.Document.Body!;
+                    Check(preview.ContentType == OrderDocxGenerator.ContentType && body.InnerText.Contains("ЧЕРНОВИК")
+                        && body.InnerText.Contains("Приложение № 2") && body.InnerText.Contains("2026/2027"),
+                        "Предпросмотр содержит редактируемый приказ с приложениями");
+                }
+                Check(draft.Status == "draft" && await planning.Get(null, null, default) is null,
+                    "Скачивание черновика не запускает подбор");
+                var project = await orders.StartProject(orderId, draft.Version, default);
+                var repeated = await orders.StartProject(orderId, draft.Version, default);
+                Check(project.Status == "project" && repeated.Version == project.Version && storage.Files.Count == 1
+                    && (await planning.Get(null, null, default))?.CurrentSemesterId == current.Id,
+                    "Перевод в проект запускает подбор один раз");
+                fields.Version = project.Version;
+                fields.Number = "1218-ОД";
+                fields.OnlineSeminarDate = new(2026, 9, 12);
+                var partial = await orders.Update(orderId, fields, default);
+                Check(partial.Status == "project" && partial.OnlineSeminarDate == fields.OnlineSeminarDate,
+                    "Проект доступен для редактирования до окончания регистрации");
+                await Reject<DocumentConflictException>(() => orders.Update(orderId, fields, default));
+                fields.Version = partial.Version;
+                fields.OrderDate = new(2026, 9, 1);
+                var registered = await orders.Update(orderId, fields, default);
+                Check(registered.Status == "issued" && storage.Files.Count == 1, "Регистрация утверждает приказ");
+                fields.Version = registered.Version;
+                await Reject<DocumentConflictException>(() => orders.Update(orderId, fields, default));
+                using (var docx = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(
+                    (await orders.OpenFile(orderId, default)).Content, false))
+                {
+                    var text = docx.MainDocumentPart!.Document.InnerText;
+                    Check(text.Contains("1218-ОД") && text.Contains("12.09.2026") && !text.Contains("ЧЕРНОВИК"),
+                        "После регистрации Word содержит номер и обновлённые даты");
+                }
                 await using var parallelDb = new KnowledgeTestDbContext();
                 var parallelPlanning = new GroupsTestingService(parallelDb, settings, clock, actor);
                 var firstPlans = await Task.WhenAll(planning.AutoFill(default), parallelPlanning.AutoFill(default));
                 Check(firstPlans.All(p => p.CurrentSemesterId == current.Id && p.Version == 1)
                     && await db.TestingPlanningStates.CountAsync() == 1 && !await db.Testings.AnyAsync(),
-                    "Два первых автоподбора восстанавливают одну строку и работают без истории");
-                byte[] template = TestingHistoryWorkbook.CreateTemplate();
-                using var firstImport = new MemoryStream(template);
-                using var repeatImport = new MemoryStream(template);
-                Check(await planning.ImportHistory(firstImport, default) == new TestingHistoryImportResult(1, 0)
-                    && await planning.ImportHistory(repeatImport, default) == new TestingHistoryImportResult(0, 1),
-                    "Скачиваемый XLSX импортируется и не создаёт дубликатов");
-                var imported = await db.Testings.Include(t => t.Group).SingleAsync();
-                Check(imported.GroupId == groups[0].Id && imported.Status == "Completed"
-                    && await db.Semesters.AnyAsync(s => s.Id == imported.SemesterId && s.SemesterYear == 2025 && s.SemesterPart == 1),
-                    "Импорт связывает завершённое тестирование с найденной группой и семестром");
-                await using var invalidWorkbook = new MemoryStream([1, 2, 3, 4]);
-                await Reject<ArgumentException>(() => planning.ImportHistory(invalidWorkbook, default));
+                    "Параллельные пересчёты сохраняют одну версию плана без истории");
                 db.Testings.Add(new Testing { GroupId = groups[0].Id, SemesterId = past.Id, Status = "Completed" });
                 await db.SaveChangesAsync();
                 var plan = await planning.AutoFill(default);

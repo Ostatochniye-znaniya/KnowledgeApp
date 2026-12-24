@@ -6,7 +6,7 @@ public class OrderModel
     public string? Number { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Status { get; set; } = "issued";
-    public DateOnly OrderDate { get; set; }
+    public DateOnly? OrderDate { get; set; }
     public int SemesterId { get; set; }
     public int SemesterYear { get; set; }
     public int SemesterPart { get; set; }

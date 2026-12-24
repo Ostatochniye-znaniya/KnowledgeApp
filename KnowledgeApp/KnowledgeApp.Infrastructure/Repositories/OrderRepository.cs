@@ -27,44 +27,50 @@ public class OrderRepository
     {
         var entity = new Order
         {
-            Number = order.Number,
             CreationToken = creationToken,
-            Name = order.Name,
-            Status = order.Status,
-            OrderDate = order.OrderDate,
-            SemesterId = order.SemesterId,
-            EducationControlDepartmentHead = order.EducationControlDepartmentHead,
-            EducationalMethodicalCenterHead = order.EducationalMethodicalCenterHead,
-            InspectionSummaryDeadline = order.InspectionSummaryDeadline,
-            SurveySummaryDeadline = order.SurveySummaryDeadline,
-            PaperReportDeadline = order.PaperReportDeadline,
-            RequiresPaperReports = order.RequiresPaperReports,
-            ElectronicReportDeadline = order.ElectronicReportDeadline,
-            TestingStartDate = order.TestingStartDate,
-            TestingEndDate = order.TestingEndDate,
-            SurveyStartDate = order.SurveyStartDate,
-            SurveyEndDate = order.SurveyEndDate,
-            PreparationStartDate = order.PreparationStartDate,
-            PreparationEndDate = order.PreparationEndDate,
-            ResultsProcessingStartDate = order.ResultsProcessingStartDate,
-            TestingStageStartDate = order.TestingStageStartDate, TestingStageEndDate = order.TestingStageEndDate,
-            OnlineSeminarDate = order.OnlineSeminarDate,
-            FileKey = order.FileKey,
-            FileSize = order.FileSize,
             CreatedAt = createdAt,
             CreatedByUserId = createdByUserId
         };
 
+        Apply(entity, order);
         _context.Orders.Add(entity);
         await _context.SaveChangesAsync();
         return entity.Id;
+    }
+
+    public static void Apply(Order entity, OrderModel order)
+    {
+        entity.Number = order.Number;
+        entity.Name = order.Name;
+        entity.Status = order.Status;
+        entity.OrderDate = order.OrderDate;
+        entity.SemesterId = order.SemesterId;
+        entity.EducationControlDepartmentHead = order.EducationControlDepartmentHead;
+        entity.EducationalMethodicalCenterHead = order.EducationalMethodicalCenterHead;
+        entity.InspectionSummaryDeadline = order.InspectionSummaryDeadline;
+        entity.SurveySummaryDeadline = order.SurveySummaryDeadline;
+        entity.PaperReportDeadline = order.PaperReportDeadline;
+        entity.RequiresPaperReports = order.RequiresPaperReports;
+        entity.ElectronicReportDeadline = order.ElectronicReportDeadline;
+        entity.TestingStartDate = order.TestingStartDate;
+        entity.TestingEndDate = order.TestingEndDate;
+        entity.SurveyStartDate = order.SurveyStartDate;
+        entity.SurveyEndDate = order.SurveyEndDate;
+        entity.PreparationStartDate = order.PreparationStartDate;
+        entity.PreparationEndDate = order.PreparationEndDate;
+        entity.ResultsProcessingStartDate = order.ResultsProcessingStartDate;
+        entity.TestingStageStartDate = order.TestingStageStartDate;
+        entity.TestingStageEndDate = order.TestingStageEndDate;
+        entity.OnlineSeminarDate = order.OnlineSeminarDate;
+        entity.FileKey = order.FileKey;
+        entity.FileSize = order.FileSize;
     }
 
     public async Task<List<OrderModel>> GetAll(string? status = null)
     {
         return await _context.Orders.AsNoTracking()
             .Where(o => status == null || o.Status == status)
-            .OrderByDescending(o => o.OrderDate)
+            .OrderByDescending(o => o.CreatedAt)
             .ThenByDescending(o => o.Id)
             .Select(o => new OrderModel
             {
@@ -106,12 +112,6 @@ public class OrderRepository
                 CreatedByName = _context.Users.Where(u => u.Id == o.CreatedByUserId).Select(u => u.Name).FirstOrDefault()
             }).SingleOrDefaultAsync(cancellationToken);
 
-    public Task<string?> GetFileKey(int id) =>
-        _context.Orders.AsNoTracking()
-            .Where(o => o.Id == id)
-            .Select(o => o.FileKey)
-            .SingleOrDefaultAsync();
-
     public Task<int?> FindCreation(string token) => _context.Orders.AsNoTracking()
         .Where(o => o.CreationToken == token).Select(o => (int?)o.Id).SingleOrDefaultAsync();
 
@@ -127,21 +127,6 @@ public class OrderRepository
             await transaction.CommitAsync(ct);
             return result;
         });
-
-    // Единый порядок блокировок: счётчик, затем приказ. Используется созданием и подписанием.
-    public async Task LockNumbers(CancellationToken ct) =>
-        _ = await _context.OrderNumberSequences
-            .FromSqlRaw("SELECT * FROM order_number_sequence WHERE id = 1 FOR UPDATE").ToListAsync(ct);
-
-    public async Task<string> AllocateNumber(CancellationToken ct)
-    {
-        var sequence = _context.OrderNumberSequences.Local.Single(s => s.Id == 1);
-        var legacyNumbers = await _context.Orders.Where(o => o.Status == "issued" && o.Number != null)
-            .Select(o => o.Number).ToListAsync(ct);
-        var maximum = Math.Max(sequence.LastNumber, legacyNumbers.Select(OrderNumber.NumericPart).DefaultIfEmpty().Max());
-        sequence.LastNumber = checked(maximum + 1);
-        return OrderNumber.Format(sequence.LastNumber);
-    }
 
     public async Task<Order?> LockOrder(int id, CancellationToken ct) =>
         (await _context.Orders.FromSqlInterpolated($"SELECT * FROM orders WHERE id = {id} FOR UPDATE")

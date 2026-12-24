@@ -16,7 +16,6 @@ public class OrderPdfGenerator
 {
     public const string OrderName = "О проведении проверки остаточных знаний обучающихся";
 
-    private const string Signer = "Г.Х. Шарипзянова";
     private const float FontSize = 14f;
     private const float LineHeight = 16.1f;
     private const float Indent = 35.4f;
@@ -39,20 +38,12 @@ public class OrderPdfGenerator
         var bold = LoadFont("timesbd.ttf");
         document.SetFont(regular).SetFontSize(FontSize);
 
-        var isSpring = order.SemesterPart == 1;
-        var previousSemester = isSpring ? "осеннем" : "весеннем";
-        var academicYear = AcademicPeriod.FormatAcademicYear(order.SemesterYear, order.SemesterPart, null);
-        var previousAcademicYear = $"{order.SemesterYear - 1}/{order.SemesterYear}";
-        var controlHead = PersonName.Dative(order.EducationControlDepartmentHead);
-        var methodicalHead = PersonName.Accusative(order.EducationalMethodicalCenterHead);
-
-        AddOrder(document, bold, order, previousSemester, previousAcademicYear, controlHead, methodicalHead);
-
-        AddAppendixHeader(document, 1, order);
-        AddRecommendations(document, bold, order, isSpring, previousSemester, previousAcademicYear);
-
-        AddAppendixHeader(document, 2, order);
-        AddReportForm(document, regular, bold, academicYear);
+        var text = new OrderText(order);
+        AddOrder(document, bold, order, text);
+        AddAppendixHeader(document, text, 1);
+        AddRecommendations(document, bold, text);
+        AddAppendixHeader(document, text, 2);
+        AddReportForm(document, regular, bold, text.AcademicYear);
 
         var pageWidth = pdf.GetDefaultPageSize().GetWidth();
         var center = MarginLeft + (pageWidth - MarginLeft - MarginRight) / 2;
@@ -70,8 +61,7 @@ public class OrderPdfGenerator
         return stream.ToArray();
     }
 
-    private static void AddOrder(Document document, PdfFont bold, OrderModel order, string previousSemester,
-        string previousAcademicYear, string controlHead, string methodicalHead)
+    private static void AddOrder(Document document, PdfFont bold, OrderModel order, OrderText text)
     {
         document.Add(Centered("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ", 9));
         document.Add(Centered("ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ АВТОНОМНОЕ ОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ ВЫСШЕГО ОБРАЗОВАНИЯ", 8)
@@ -81,36 +71,18 @@ public class OrderPdfGenerator
         document.Add(Centered("ПРИКАЗ", 21).SetFont(bold).SetMarginTop(7));
 
         var requisites = new Table(new float[] { 96, 268, 22, 96 }).SetFixedLayout();
-        requisites.AddCell(RequisiteCell(order.OrderDate.ToString("dd.MM.yyyy"), underlined: true));
+        requisites.AddCell(RequisiteCell(text.RegistrationDate, underlined: true));
         requisites.AddCell(RequisiteCell(string.Empty, underlined: false));
         requisites.AddCell(RequisiteCell("№", underlined: false).SetTextAlignment(TextAlignment.RIGHT));
-        requisites.AddCell(RequisiteCell(order.Number ?? "без номера", underlined: true));
+        requisites.AddCell(RequisiteCell(order.Number ?? "________", underlined: true));
         if (order.Status == "draft") document.Add(Centered("ЧЕРНОВИК", 12).SetFont(bold));
         document.Add(requisites);
 
         document.Add(Line("О проведении проверки остаточных знаний обучающихся")
             .SetFixedLeading(14.5f).SetMarginTop(13).SetMarginBottom(27));
 
-        document.Add(Body("В целях оценки качества подготовки обучающихся в соответствии с Положением " +
-            "о внутренней системе оценки качества образовательной деятельности " +
-            "и подготовке обучающихся по основным образовательным программам высшего образования – программ " +
-            "бакалавриата, программ специалитета, программ магистратуры в Московском политехническом " +
-            "университете и его филиалах, утвержденного приказом от 15.10.2022 № 1058-ОД"));
-        document.Add(Body("ПРИКАЗЫВАЮ:").SetFont(bold));
-
-        document.Add(Body("1. Провести проверку остаточных знаний обучающихся в форме тестирования " +
-            $"по дисциплинам, освоенным в {previousSemester} семестре {previousAcademicYear} учебного года, " +
-            $"в период с {ShortDate(order.TestingStartDate)} по {ShortDate(order.TestingEndDate)}."));
-        document.Add(Body("2. Утвердить рекомендации по организации и проведению проверки остаточных знаний " +
-            "обучающихся Университета (Приложение № 1)."));
-        document.Add(Body("3. Деканам факультетов / директорам институтов организовать и провести проверку " +
-            "остаточных знаний в соответствии с рекомендациями и представить отчеты о проверке остаточных знаний " +
-            $"{ReportDeadlines(order)} в отдел контроля образовательного процесса (Приложение № 2)."));
-        document.Add(Body($"4. Начальнику отдела контроля образовательного процесса {controlHead} " +
-            "организовать методическое сопровождение сотрудников факультетов и институтов, ответственных " +
-            $"за организацию и проведение проверки остаточных знаний; провести обучающий онлайн-семинар {ShortDate(order.OnlineSeminarDate)}."));
-        document.Add(Body("5. Контроль за исполнением настоящего приказа возложить на начальника центра " +
-            $"по учебно-методической работе {methodicalHead}."));
+        foreach (var paragraph in text.Paragraphs())
+            document.Add(paragraph == "ПРИКАЗЫВАЮ:" ? Body(paragraph).SetFont(bold) : Body(paragraph));
 
         var signature = new Table(UnitValue.CreatePercentArray(new float[] { 1.2f, 0.8f, 1 }))
             .UseAllAvailableWidth()
@@ -123,61 +95,22 @@ public class OrderPdfGenerator
             .SetBorderBottom(new SolidBorder(0.5f))
             .SetPaddingBottom(7)
             .SetMinHeight(32));
-        signature.AddCell(PlainCell(Signer)
+        signature.AddCell(PlainCell(OrderText.Signer)
             .SetTextAlignment(TextAlignment.RIGHT)
             .SetVerticalAlignment(VerticalAlignment.BOTTOM));
         document.Add(signature);
     }
 
-    private static void AddAppendixHeader(Document document, int number, OrderModel order)
+    private static void AddAppendixHeader(Document document, OrderText text, int number)
     {
         document.Add(new AreaBreak(AreaBreakType.NEXT_PAGE));
-        document.Add(Line($"Приложение № {number}\nк приказу Московского Политеха\n" +
-                $"от {ShortDate(order.OrderDate)} г. № {order.Number ?? "без номера"}")
-            .SetMarginLeft(AppendixHeaderOffset)
-            .SetMarginBottom(LineHeight * 2));
+        document.Add(Line(text.AppendixHeader(number)).SetMarginLeft(AppendixHeaderOffset).SetMarginBottom(LineHeight * 2));
     }
 
-    private static void AddRecommendations(Document document, PdfFont bold, OrderModel order, bool isSpring,
-        string previousSemester, string previousAcademicYear)
+    private static void AddRecommendations(Document document, PdfFont bold, OrderText text)
     {
-        var firstCourse = isSpring ? 1 : 2;
-
-        document.Add(Centered("Рекомендации по организации и проведению проверки\n" +
-            "остаточных знаний обучающихся Университета", FontSize)
-            .SetFont(bold).SetFixedLeading(LineHeight));
-
-        document.Add(Body("1. Проверка остаточных знаний проводится в три этапа:"));
-        document.Add(Body("– 1 этап – подготовительный (подготовка тестовых материалов; формирование списков " +
-            $"студентов; формирование графиков тестирования) с {LongDate(order.PreparationStartDate)} " +
-            $"по {LongDate(order.PreparationEndDate)};"));
-        document.Add(Body($"– 2 этап – этап проведения тестирования с {LongDate(order.TestingStageStartDate)} " +
-            $"по {LongDate(order.TestingStageEndDate)};"));
-        document.Add(Body("– 3 этап – этап обработки и анализа результатов, формирования отчета " +
-            $"с {LongDate(order.ResultsProcessingStartDate)} по {LongDate(order.InspectionSummaryDeadline)}"));
-        document.Add(Body("2. Проверка остаточных знаний осуществляется в отношении обучающихся учебных групп " +
-            $"{firstCourse}–3 курсов очной формы обучения уровня бакалавриата и {firstCourse}–4 курсов очной формы " +
-            "обучения уровня специалитета, 1 курса магистратуры."));
-        document.Add(Body("3. Учебные группы для тестирования отбираются по принципу представительства одной " +
-            "группы от одного профиля/специализации."));
-        document.Add(Body("4. Для каждой группы определяются две дисциплины, изученные " +
-            $"в {previousSemester} семестре {previousAcademicYear} учебного года."));
-        document.Add(Body("5. При отборе дисциплин необходимо учитывать следующие условия:"));
-        document.Add(Body("– тестирование проводится по двум дисциплинам, формирующим универсальные " +
-            "(для 1 курса), общепрофессиональные и профессиональные компетенции;"));
-        document.Add(Body("– в перечень дисциплин для тестирования должны быть включены дисциплины, изучение " +
-            "которых проходило под руководством штатных преподавателей, у которых заканчивается срок " +
-            "трудового договора в августе;"));
-        document.Add(Body("– в перечень дисциплин для тестирования должны быть включены дисциплины (не менее " +
-            "одной) выпускающих кафедр, ответственных за группу и профиль/специализацию."));
-        document.Add(Body("6. Расписание тестирования по группам и аудиториям, согласованное с расписанием " +
-            "учебных занятий, готовят и утверждают факультеты/институты."));
-        document.Add(Body("7. В тестировании должны принять участие не менее 50% студентов."));
-        document.Add(Body("8. Тестирование, обработка и анализ результатов, а также формирование отчетов " +
-            "проводятся ответственными лицами, назначенными деканами факультетов/директорами институтов."));
-        document.Add(Body("9. Отчет о проверке остаточных знаний представляется в отдел контроля " +
-            "образовательного процесса " + (order.RequiresPaperReports ? "в бумажном и электронном виде" : "в электронном виде") + " (на электронную почту: " +
-            "e.v.davydova@mospolytech.ru)."));
+        document.Add(Centered(OrderText.RecommendationsTitle, FontSize).SetFont(bold).SetFixedLeading(LineHeight));
+        foreach (var paragraph in text.Recommendations()) document.Add(Body(paragraph));
     }
 
     private static void AddReportForm(Document document, PdfFont regular, PdfFont bold, string? academicYear)
@@ -187,18 +120,6 @@ public class OrderPdfGenerator
             AcademicYear = academicYear ?? string.Empty
         }, regular, bold, isBlankTemplate: true);
     }
-
-    private static string ReportDeadlines(OrderModel order) =>
-        !order.RequiresPaperReports
-            ? $"в электронном виде в срок до {ShortDate(order.ElectronicReportDeadline)}"
-            : order.ElectronicReportDeadline == order.PaperReportDeadline
-            ? $"в срок до {ShortDate(order.PaperReportDeadline)}"
-            : $"в электронном виде в срок до {ShortDate(order.ElectronicReportDeadline)}, " +
-              $"в бумажном виде в срок до {ShortDate(order.PaperReportDeadline)}";
-
-    private static string ShortDate(DateOnly? date) => date?.ToString("dd.MM.yyyy") ?? "не указано";
-
-    private static string LongDate(DateOnly? date) => ShortDate(date);
 
     private static Paragraph Line(string text) =>
         new Paragraph(text).SetFixedLeading(LineHeight).SetMargin(0);

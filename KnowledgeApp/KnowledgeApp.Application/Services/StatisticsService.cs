@@ -400,9 +400,8 @@ public sealed class StatisticsService
 
     private Task<Order?> ResolveOrder(int semesterId, CancellationToken cancellationToken) =>
         _context.Orders.AsNoTracking()
-            .Where(o => o.SemesterId == semesterId)
-            .OrderByDescending(o => o.Status == "issued")
-            .ThenByDescending(o => o.Id)
+            .Where(o => o.SemesterId == semesterId && (o.Status == "issued" || o.Status == "project"))
+            .OrderByDescending(o => o.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
     private static bool IsSpring(Semester semester) =>

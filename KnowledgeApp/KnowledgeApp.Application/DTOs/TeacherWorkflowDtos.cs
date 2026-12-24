@@ -42,8 +42,8 @@ public sealed record TeacherReportTaskDto(
 /// <summary>Deadlines for the latest testing order.</summary>
 public sealed record TeacherStageDeadlinesDto(
     int OrderId,
-    string OrderNumber,
-    DateOnly OrderDate,
+    string? OrderNumber,
+    DateOnly? OrderDate,
     DateOnly? PreparationStartDate,
     DateOnly? PreparationEndDate,
     DateOnly TestingStartDate,

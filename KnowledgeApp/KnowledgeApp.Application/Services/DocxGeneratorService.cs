@@ -153,8 +153,8 @@ public sealed class DocxGeneratorService : IDocxGeneratorService
         {
             runProperties.GetFirstChild<FontSize>()?.Remove();
             runProperties.GetFirstChild<FontSizeComplexScript>()?.Remove();
-            runProperties.Append(new FontSize { Val = "16" });
-            runProperties.Append(new FontSizeComplexScript { Val = "16" });
+            runProperties.AddChild(new FontSize { Val = "16" });
+            runProperties.AddChild(new FontSizeComplexScript { Val = "16" });
         }
 
         var tableHeaderNumberCell = rows[6].Elements<TableCell>().FirstOrDefault();
